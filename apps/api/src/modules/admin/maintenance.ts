@@ -26,9 +26,11 @@ import { AppError, ok } from '../../middleware/envelope';
 import { BUDGET } from '../../core/db/budget';
 import type { D1b } from '../../core/db';
 import { attachGc, calibrateCounters, cronFiveMin } from '../../core/cron';
+import { dailyResetBoundary } from '../../core/purge';
 import { queueGc } from '../../core/queue';
 import { attachObjectKeys, filesBucket } from '../attach/core';
 import { adminUidOf, core, intParam, readJsonObject, type ReadEnv } from '../shared';
+import { extractImageUrls, listSource, summaryOf } from '../write/core';
 
 const now = () => Math.floor(Date.now() / 1000);
 const DAY = 86400;
@@ -607,6 +609,100 @@ export function adminMaintenanceRoutes(): Hono<ReadEnv> {
     return ok(c, t('common.saved'), {
       data: { scanned, updated: updates.length, remaining, done, batch: limit, budget: budgetOf(db) },
     });
+  });
+
+  /* -------------------- 付费摘要回填（存量数据补救） -------------------- */
+  /**
+   * 升级前 `summary` / `image_urls` 是从**未脱敏正文**抽取的：付费帖的首帖段落与付费图
+   * 会以纯文本/缩略图形式出现在首页列表（本接口按升级后的口径重算这两列）。
+   * 分批推进（默认 20 条/次），命中条件随重算自动消失，重复调用即可清空，直到 done=true。
+   */
+  app.post('/api/admin/maintenance/paid-summary/rebuild', async (c) => {
+    const { db } = core(c);
+    const t = c.get('t');
+    const body = await readJsonObject(c);
+    const limit = Math.min(50, Math.max(1, intParam(String(body.limit ?? ''), 20)));
+
+    const rows = await db
+      .prepare<{ tid: number; message_fmt: string | null }>(
+        `SELECT t.tid, p.message_fmt FROM bbs_thread t JOIN bbs_post p ON p.pid = t.firstpid
+         WHERE t.content_buy > 0 AND instr(p.message_fmt, '[ttPay]') > 0
+           AND (instr(t.summary, '[ttPay]') > 0 OR instr(t.summary, '[/ttPay]') > 0 OR t.summary = '')
+         ORDER BY t.tid LIMIT ?`,
+      )
+      .bind(limit)
+      .all();
+
+    const updates = rows.results.map((r) => {
+      const src = String(r.message_fmt ?? '');
+      return {
+        tid: Number(r.tid),
+        summary: summaryOf(src, 1),
+        image_urls: extractImageUrls(listSource(src, 1)),
+      };
+    });
+
+    if (updates.length) {
+      const cases = updates.map(() => 'WHEN ? THEN ?').join(' ');
+      const ids = updates.map((u) => u.tid);
+      const whereIn = `tid IN (${ids.map(() => '?').join(',')})`;
+      await db.batch([
+        db
+          .prepare(`UPDATE bbs_thread SET summary = CASE tid ${cases} END WHERE ${whereIn}`)
+          .bind(...updates.flatMap((u) => [u.tid, u.summary]), ...ids),
+        db
+          .prepare(`UPDATE bbs_thread SET image_urls = CASE tid ${cases} END WHERE ${whereIn}`)
+          .bind(...updates.flatMap((u) => [u.tid, u.image_urls]), ...ids),
+      ]);
+    }
+
+    const left = await db
+      .prepare<{ c: number }>(
+        `SELECT COUNT(*) AS c FROM bbs_thread t JOIN bbs_post p ON p.pid = t.firstpid
+         WHERE t.content_buy > 0 AND instr(p.message_fmt, '[ttPay]') > 0
+           AND (instr(t.summary, '[ttPay]') > 0 OR instr(t.summary, '[/ttPay]') > 0 OR t.summary = '')`,
+      )
+      .first<{ c: number }>();
+    const remaining = Number(left?.c ?? 0);
+    const done = remaining === 0;
+    if (updates.length) {
+      await audit(db, await adminUidOf(c), 'maint.db', 'paid_summary_rebuild', JSON.stringify({ scanned: rows.results.length, updated: updates.length, remaining }));
+    }
+    return ok(c, t('common.saved'), {
+      data: { scanned: rows.results.length, updated: updates.length, remaining, done, batch: limit, budget: budgetOf(db) },
+    });
+  });
+
+  /**
+   * 主题计数校准（一次性/事后修复）：
+   * 真值口径 = 未被拒绝的主题（ok ≠ -1）。发帖时已计入，打回时扣回；
+   * 历史数据可能因「待审计数后又被拒绝/删除」而虚高，用本接口按表重算 forum/user/runtime。
+   */
+  app.post('/api/admin/maintenance/thread-counts/rebuild', async (c) => {
+    const { db, cache } = core(c);
+    const t = c.get('t');
+    const boundary = dailyResetBoundary(Math.floor(Date.now() / 1000));
+    await db.batch([
+      db
+        .prepare(
+          `UPDATE bbs_forum SET threads = (SELECT COUNT(*) FROM bbs_thread x WHERE x.fid = bbs_forum.fid AND x.ok <> -1),
+             todaythreads = (SELECT COUNT(*) FROM bbs_thread x WHERE x.fid = bbs_forum.fid AND x.ok <> -1 AND x.create_date >= ?)`,
+        )
+        .bind(boundary),
+      db.prepare('UPDATE bbs_user SET threads = (SELECT COUNT(*) FROM bbs_thread x WHERE x.uid = bbs_user.uid AND x.ok <> -1)'),
+      db.prepare("INSERT INTO bbs_runtime (k,v) VALUES ('threads', (SELECT COUNT(*) FROM bbs_thread WHERE ok <> -1)) ON CONFLICT(k) DO UPDATE SET v = excluded.v"),
+      db
+        .prepare("INSERT INTO bbs_runtime (k,v) VALUES ('todaythreads', (SELECT COUNT(*) FROM bbs_thread WHERE ok <> -1 AND create_date >= ?)) ON CONFLICT(k) DO UPDATE SET v = excluded.v")
+        .bind(boundary),
+    ]);
+    await cache.del('runtime');
+    await cache.del('forumlist');
+    const totals = await db
+      .prepare<{ c: number }>('SELECT COUNT(*) AS c FROM bbs_thread WHERE ok <> -1')
+      .first<{ c: number }>();
+    const total = Number(totals?.c ?? 0);
+    await audit(db, await adminUidOf(c), 'maint.db', 'thread_counts_rebuild', JSON.stringify({ total }));
+    return ok(c, t('common.saved'), { data: { total } });
   });
 
   /* -------------------- 立即执行 cron 子任务 -------------------- */

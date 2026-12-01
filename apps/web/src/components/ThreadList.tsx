@@ -15,7 +15,7 @@ import { Avatar } from './Avatar';
 import { Icon } from './icons';
 import { VBadge } from './VBadge';
 import { Pill, TagBadge, cx } from './ui';
-import { Highlight } from './Highlight';
+import { Highlight, plainTitle } from './Highlight';
 import { useReadUnread } from '../hooks/useReadUnread';
 import { useAuth } from '../store/auth';
 import { useForumName, useT } from '../lib/i18n';
@@ -34,12 +34,26 @@ export interface ThreadPageData {
 
 /** 关键词高亮见 components/Highlight.tsx（与搜索页共用唯一实现） */
 
-/** 置顶徽章（top=3 全站 jb-pink / top∈1..2 本版 jb-yellow） */
+/** 置顶徽章（top=3 全站 jb-pink / top=2 本版强置 jb-red / top=1 本版 jb-yellow） */
 function TopBadge({ top }: { top: number }) {
   const t = useT();
   if (top <= 0) return null;
+  if (top === 3) {
+    return (
+      <Pill jb="jb-pink" title={t('top_level_3')}>
+        {t('top_site_badge')}
+      </Pill>
+    );
+  }
+  if (top === 2) {
+    return (
+      <Pill jb="jb-red" title={t('top_level_2')}>
+        {t('top_strong_badge')}
+      </Pill>
+    );
+  }
   return (
-    <Pill jb={top === 3 ? 'jb-pink' : 'jb-yellow'} title={top === 3 ? t('top_level_3') : t('top_label')}>
+    <Pill jb="jb-yellow" title={t('top_level_1')}>
       {t('top_label')}
     </Pill>
   );
@@ -144,7 +158,9 @@ function ForumChip({ th, forum }: { th: ThreadListItem; forum?: ForumNode }) {
       ) : (
         <Icon name="folder" className="size-3.5 shrink-0" />
       )}
-      <span className="max-w-[8rem] truncate">{name}</span>
+      <span className="max-w-[8rem] truncate" style={forum?.nameColor ? { color: forum.nameColor } : undefined}>
+        {name}
+      </span>
     </Link>
   );
 }
@@ -326,7 +342,7 @@ export function ThreadList(props: {
                     {th.username}
                   </Link>
                   <span className="truncate">{fmtDate(th.createDate)}</span>
-                  {light.threadForumName && (
+                  {(light.threadForumName || th.top === 3) && (
                     <Link className="shrink-0 transition-colors hover:text-brand" to={`/forum/${th.fid}`}>
                       {t('forum_label')}
                     </Link>
@@ -337,11 +353,11 @@ export function ThreadList(props: {
                 </div>
                 <div className="mt-0.5 flex min-w-0 items-center gap-1.5">
                   <Link
-                    className="min-w-0 truncate text-sm font-bold text-foreground transition-colors hover:text-brand"
+                    className={cx('min-w-0 truncate text-sm font-bold transition-colors', th.digest > 0 ? 'text-[#d92b2b] hover:text-[#b01f1f] dark:text-[#ff6b6b] dark:hover:text-[#ff8f8f]' : 'text-foreground hover:text-brand')}
                     style={{ fontSize: `${light.threadSubjectSize}px` }}
                     to={`/thread/${th.tid}`}
                   >
-                    <Highlight text={th.subject} kw={props.highlightKw} />
+                    <Highlight text={plainTitle(th.subject)} kw={props.highlightKw} />
                   </Link>
                   <SubjectIcons th={th} seeCheck={seeCheck} unread={unread} />
                 </div>
@@ -371,11 +387,11 @@ export function ThreadList(props: {
               <div className="min-w-0 flex-1">
                 <div className="flex min-w-0 items-center gap-1.5">
                   <Link
-                    className="min-w-0 truncate text-sm font-bold text-foreground transition-colors hover:text-brand"
+                    className={cx('min-w-0 truncate text-sm font-bold transition-colors', th.digest > 0 ? 'text-[#d92b2b] hover:text-[#b01f1f] dark:text-[#ff6b6b] dark:hover:text-[#ff8f8f]' : 'text-foreground hover:text-brand')}
                     style={{ fontSize: `${light.threadSubjectSize}px` }}
                     to={`/thread/${th.tid}`}
                   >
-                    <Highlight text={th.subject} kw={props.highlightKw} />
+                    <Highlight text={plainTitle(th.subject)} kw={props.highlightKw} />
                   </Link>
                   <SubjectIcons th={th} seeCheck={seeCheck} unread={unread} />
                   <span className="ml-auto shrink-0">
@@ -418,11 +434,11 @@ export function ThreadList(props: {
               {/* 首行：标题 + 状态图标 + 标签 + 新帖标记 + 置顶 */}
               <div className="flex min-w-0 items-center gap-1.5">
                 <Link
-                  className="min-w-0 truncate text-sm font-bold text-foreground transition-colors hover:text-brand"
+                  className={cx('min-w-0 truncate text-sm font-bold transition-colors', th.digest > 0 ? 'text-[#d92b2b] hover:text-[#b01f1f] dark:text-[#ff6b6b] dark:hover:text-[#ff8f8f]' : 'text-foreground hover:text-brand')}
                   style={{ fontSize: `${light.threadSubjectSize}px` }}
                   to={`/thread/${th.tid}`}
                 >
-                  <Highlight text={th.subject} kw={props.highlightKw} />
+                  <Highlight text={plainTitle(th.subject)} kw={props.highlightKw} />
                 </Link>
                 <SubjectIcons th={th} seeCheck={seeCheck} unread={unread} />
                 <TagItems th={th} />
@@ -432,7 +448,8 @@ export function ThreadList(props: {
               </div>
               {/* 次行：版块 · 发布人 · 发布时间 · 最后回复 | 阅读/回复 */}
               <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-lt-grey">
-                {light.threadForumName && <ForumChip th={th} forum={forumMap.get(th.fid)} />}
+                {/* 全站置顶会出现在任意版块，必须标明它属于哪个版块，否则读者以为是本版帖子 */}
+                {(light.threadForumName || th.top === 3) && <ForumChip th={th} forum={forumMap.get(th.fid)} />}
                 <Link className="shrink-0 transition-colors hover:text-brand" to={`/user/${th.uid}`}>
                   {th.username}
                 </Link>

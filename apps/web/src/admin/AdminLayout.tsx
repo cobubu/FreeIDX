@@ -71,6 +71,8 @@ const MENU: MenuGroup[] = [
       { key: 'vip', to: '/admin/vip', label: { textKey: 'admin_menu_vip_open', fallback: 'Membership' }, icon: 'crown', prefixes: ['/admin/vip', '/admin/orders', '/admin/cards'] },
       /* 「积分」= 本项目新增：设置/用户积分/流水三档同页切换，选中态覆盖三条子路径 */
       { key: 'points', to: '/admin/points', label: { textKey: 'admin_menu_points', fallback: 'Credit Settings' }, icon: 'database', prefixes: ['/admin/points'] },
+      /* 「付费收入」独立菜单：本贴收入 / 本周 Top，数据源 bbs_paylist（不再需要先进积分设置找标签） */
+      { key: 'income', to: '/admin/income', label: { textKey: 'admin_menu_income', fallback: 'Paid Income' }, icon: 'wallet', prefixes: ['/admin/income'] },
       /* 「广播消息」后台菜单（消息列表/发送系统通知两档） */
       { key: 'notice', to: '/admin/notices', label: { textKey: 'admin_menu_notice', fallback: 'Broadcast' }, icon: 'bell', prefixes: ['/admin/notices'] },
     ],
@@ -164,7 +166,10 @@ export function AdminLayout() {
      现在只有「后台页面不存在」这类不属任何侧栏菜单的路径取到 null；SPA 只有一个 document，
      留空会一直空到用户回前台，所以这里为空时退回站点名（§7 记为有意偏离）。 */
   useEffect(() => {
-    document.title = title ?? setting?.sitename ?? '';
+    /* 只有明确知道该写什么才写：setting 未到时保留壳页 SSR 的站点标题，
+       否则会先用空串把标题刷没、再被填回来（刷新时标签页闪一下） */
+    const next = title ?? setting?.sitename ?? '';
+    if (next) document.title = next;
   }, [title, setting?.sitename]);
 
   /* 顶栏图标钮：圆角方钮，hover 浅灰底，图标染墨色 */

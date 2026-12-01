@@ -31,6 +31,7 @@ import {
 } from '../api';
 import type { AdminSettingInput, AdminSettingMap } from '../types';
 import { buildFaviconPayload } from '../favicon-payload';
+import { buildLogoDataUrl } from '../logo-payload';
 import { useAdminT } from '../t';
 import { NameI18nModal } from '../NameI18nModal';
 import { useAdminAction } from '../use-action';
@@ -124,6 +125,10 @@ export function SettingPage() {
       update_views_on: bool01(raw.update_views_on ?? 1),
       /* 缺省 1（开启、默认全部语言），与后端 loaders 的归一缺省同口径 */
       content_lang: num(raw.content_lang, 1),
+      /* 防灌水频率闸（秒，0=关闭） */
+      post_interval: num(raw.post_interval, 60),
+      reply_interval: num(raw.reply_interval, 20),
+      reply_same_interval: num(raw.reply_same_interval, 10),
       upload_max_size: num(raw.upload_max_size, 20 * 1024 * 1024),
       lang: str(raw.lang, 'en-us'),
       admin_lang: str(raw.admin_lang, str(raw.lang, 'en-us')),
@@ -212,13 +217,9 @@ export function SettingPage() {
            不再让每个首访用户下载原图（见 admin/favicon-payload.ts） */
         setFaviconUrl((await uploadSiteFavicon(await buildFaviconPayload(file))).favicon_url);
       } else {
-        const data = await new Promise<string>((resolve, reject) => {
-          const fr = new FileReader();
-          fr.onload = () => resolve(String(fr.result));
-          fr.onerror = () => reject(new Error(t('forum_icon_read_err', '图片读取失败')));
-          fr.readAsDataURL(file);
-        });
-        setLogoUrl((await uploadSiteLogo(data)).logo_url);
+        /* 先在浏览器里等比缩到 96px 高：原图直传会让每次刷新都下载上百 KB（实测 116KB/1.3s），
+           顶栏却只按 42px 显示，是"刷新先闪旧字标"的另一半原因（见 admin/logo-payload.ts） */
+        setLogoUrl((await uploadSiteLogo(await buildLogoDataUrl(file))).logo_url);
       }
       setIconMsg('');
       await refresh(); // 顶栏 logo / 标签页 favicon 读全局 setting，同步刷新
@@ -599,6 +600,49 @@ export function SettingPage() {
               { value: 2, text: t('content_lang_mode_ui', '开启（默认跟随界面语言）') },
             ]}
             onChange={(v) => set('content_lang', Number(v))}
+          />
+        </SettingField>
+        {/* 防灌水频率闸：0=关闭对应限制 */}
+        <SettingField
+          label={t('setting_post_interval', '发帖间隔')}
+          htmlFor="s-post-interval"
+          hint={t('setting_post_interval_hint', '同一用户两次发帖最短间隔（秒），0 = 不限制；默认 60')}
+        >
+          <Input
+            id="s-post-interval"
+            type="number"
+            min={0}
+            step={1}
+            value={String(form.post_interval ?? 60)}
+            onChange={(e) => set('post_interval', Number(e.target.value))}
+          />
+        </SettingField>
+        <SettingField
+          label={t('setting_reply_interval', '回帖间隔')}
+          htmlFor="s-reply-interval"
+          hint={t('setting_reply_interval_hint', '同一用户两次回帖最短间隔（秒），0 = 不限制；默认 20')}
+        >
+          <Input
+            id="s-reply-interval"
+            type="number"
+            min={0}
+            step={1}
+            value={String(form.reply_interval ?? 20)}
+            onChange={(e) => set('reply_interval', Number(e.target.value))}
+          />
+        </SettingField>
+        <SettingField
+          label={t('setting_reply_same_interval', '同主题连回间隔')}
+          htmlFor="s-reply-same-interval"
+          hint={t('setting_reply_same_interval_hint', '同一用户在同一主题内连续回帖的最短间隔（秒），0 = 不限制；默认 10')}
+        >
+          <Input
+            id="s-reply-same-interval"
+            type="number"
+            min={0}
+            step={1}
+            value={String(form.reply_same_interval ?? 10)}
+            onChange={(e) => set('reply_same_interval', Number(e.target.value))}
           />
         </SettingField>
         <SettingField

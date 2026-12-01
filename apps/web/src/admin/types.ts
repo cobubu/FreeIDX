@@ -43,6 +43,10 @@ export interface AdminForumRow {
   icon_url: string;
   /** 版块栏图标显示开关（0029）：1 = 显示（默认），0 = 前台版块栏只显示版块名 */
   icon_show: number;
+  /** 版块名颜色（0038）：#rrggbb；空串 = 未配置（主题默认色） */
+  name_color: string;
+  /** 无权限时是否仍显示版块入口（0039）：1 = 显示（点击有「仅会员可见」提示），0 = 不出现 */
+  show_locked: number;
   /** 逗号分隔的版主 uid */
   moduids: string;
   seo_title: string;
@@ -104,6 +108,10 @@ export interface ForumInput {
   icon?: number;
   /** 版块栏图标显示开关（0029）：0 = 不显示图标；缺省 = 保持原值（新建按 1） */
   icon_show?: number;
+  /** 版块名颜色（0038）：#rrggbb；''/非法 = 清除（主题默认色）；缺省 = 保持原值 */
+  name_color?: string;
+  /** 0039：无权限也显示入口（1）/ 历史行为（0）；缺省 = 保持原值（新建按 0） */
+  show_locked?: number;
   moduids?: string;
   seo_title?: string;
   /** SEO 标题多语言（0028） */
@@ -170,6 +178,8 @@ export interface AdminUserRow {
   /** 封禁到期（unix 秒，0=永久） */
   ban_until: number;
   ban_reason: string;
+  /** 管理员挂的自定义称号（空串 = 未设置；前台用户卡显示） */
+  title?: string;
 }
 
 /** GET /api/admin/users/banned 行（生效中的封禁；ban_by_name 由服务端批量补） */
@@ -471,6 +481,10 @@ export interface AdminSettingInput {
   forum_orderby?: number;
   update_views_on?: number;
   content_lang?: number;
+  /** 防灌水频率闸（秒，0=关闭） */
+  post_interval?: number;
+  reply_interval?: number;
+  reply_same_interval?: number;
   upload_max_size?: number;
   lang?: string;
   /** 后台界面语言（与前台站点 lang 相互独立；缺省回落 lang） */
@@ -479,6 +493,10 @@ export interface AdminSettingInput {
   credit_thread?: number;
   credit_reply?: number;
   credit_daily_first?: number;
+  /** 精华有效期（天）：一级/二级/三级，0=该档不过期（设精华写 digest_until，cron 到期自动取消） */
+  digest_days_1?: number;
+  digest_days_2?: number;
+  digest_days_3?: number;
   /** 设备访问三开关（手机/平板/电视端是否允许访问前台；1=开启 0=关闭） */
   device_phone_on?: number;
   device_tablet_on?: number;

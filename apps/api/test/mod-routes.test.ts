@@ -45,7 +45,7 @@ function baseRules(threads: Record<string, unknown>[] = [th()]): SqlRule[] {
     // 批量读主题
     { test: /FROM bbs_thread WHERE tid IN/, rows: threads },
     // 主题真删的当日判定（threadPurgeStmts B5：create_date → todaythreads 回退与否）
-    { test: /SELECT create_date FROM bbs_thread WHERE tid = \?/, first: { create_date: 1700000000 } },
+    { test: /SELECT create_date, ok FROM bbs_thread WHERE tid = \?/, first: { create_date: 1700000000, ok: 1 } },
     // 级联删作者聚合（仅回帖 isfirst=0）
     { test: /SELECT uid, COUNT\(\*\) AS c FROM bbs_post WHERE tid = \? AND isfirst = 0 GROUP BY uid/, rows: [{ uid: 2, c: 2 }, { uid: 3, c: 1 }] },
     // 真删回扣楼层列表（tt_credits threadRevokeEntries）
@@ -123,6 +123,16 @@ describe('版务批量接口（T3-1 DoD）', () => {
     expect(ins.params[3]).toBe('主题九'); // subject
   });
 
+  it('top=2 本版强置：落库就是 2（不再归一为 1），只影响本版排序与徽章', async () => {
+    const r = makeEnv(baseRules([th({ tid: 9 })]));
+    const body = await jsonOf(await post(r, { tids: [9], action: 'top', value: 2 }));
+    expect(body.code).toBe(Code.OK);
+    const upd = r.calls.find((c) => /UPDATE bbs_thread SET top = \?/.test(c.sql))!;
+    expect(Number(upd.params[0])).toBe(2);
+    const rep = r.calls.find((c) => /INSERT OR REPLACE INTO bbs_thread_top/.test(c.sql))!;
+    expect(Number(rep.params[2])).toBe(2);
+  });
+
   it('top=3 全站置顶：非 gid1/2（版主）跳过 → 无动作 NO_PERMISSION', async () => {
     const rules = baseRules();
     rules.find((x) => /bbs_user WHERE uid/.test(x.test.source))!.first = () => ({ ...AUTHOR, gid: 4 });
@@ -149,7 +159,7 @@ describe('版务批量接口（T3-1 DoD）', () => {
     const r = makeEnv(baseRules());
     const body = await jsonOf(await post(r, { tids: [9], action: 'digest', value: 2 }));
     expect(body.code).toBe(Code.OK);
-    expect(sqls(r)).toMatch(/UPDATE bbs_thread SET digest = \?/);
+    expect(sqls(r)).toMatch(/UPDATE bbs_thread SET digest = \?, digest_until = \?/);
     expect(modlogActions(r)).toEqual(['digest']);
   });
 

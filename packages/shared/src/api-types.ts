@@ -58,6 +58,13 @@ export interface ForumNode {
   iconUrl?: string;
   /** 版块栏图标显示开关（0029）：0 = 前台版块栏只显示版块名、不渲染图标；缺省/1 = 显示 */
   iconShow?: number;
+  /** 版块名颜色（0038）：#rrggbb；缺省/空 = 未配置，用主题默认文字色。
+   *  只影响「名称的展示颜色」（版块栏 / 版块页标题 / 列表版块标签 / 发现页网格）。 */
+  nameColor?: string;
+  /** 0039「看得到、进不去」：1 = 当前访问者没有读权限，只是导航里的入口占位。
+   *  这种节点不带简介/公告/主题数；点进去由版块页接口返回 NO_PERMISSION，
+   *  前端渲染「仅会员可见」提示页而不是让版块整个消失。缺省/0 = 正常可读版块。 */
+  locked?: number;
   /** 版块公告（公告卡/绿底 alert）。bootstrap 只下发这个单值；
    *  公告多语言（0028）由版块页自己的 GET /api/forums/:fid/threads 随 forum 对象下发。 */
   announcement?: string;
@@ -243,6 +250,8 @@ export interface ThreadDetail {
   favorited: boolean;
   /** tt_credits：付费内容是否可见（作者本人 / 已购 / content_buy=0 或无 [ttPay] 段时为 true） */
   purchased: boolean;
+  /** 回复可见：作者本人或已回复过本帖的登录用户为 true；false 时正文里的 [hide] 段只剩空标记 */
+  hiddenVisible: boolean;
   /** thread_postlist_before：同版块上一篇（tid 更小者；无则 null 或不下发） */
   prev?: { tid: number; subject: string } | null;
   /** 同版块下一篇（tid 更大者；无则 null 或不下发） */
@@ -287,6 +296,8 @@ export interface BootstrapPayload {
         avatar_auto?: string;
         /** 主页背景预设编号（'0'=默认 bg-0.png） */
         bgimg?: string;
+        /** 管理员挂的自定义称号（空串/缺省 = 不显示） */
+        title?: string;
       })
     | null;
   /** 扩展插件经 bootstrap:contribute 注入（§12 契约 ⑦），如 ads 配置 */
@@ -337,6 +348,12 @@ export interface SiteSetting {
   forumOrderby: 0 | 1; // 0 顶贴时间 1 发帖时间
   updateViewsOn: boolean;
   uploadMaxSize: number;
+  /** 同用户两次发主题最小间隔（秒，0=不限） */
+  postInterval: number;
+  /** 同用户两次回帖最小间隔（秒，0=不限） */
+  replyInterval: number;
+  /** 同用户在同一主题连续回帖的最小间隔（秒，0=不限） */
+  replySameInterval: number;
   lang: string;
   /** 后台界面语言（后台设置 admin_lang，与前台站点 lang 相互独立；缺省回落 lang） */
   adminLang: string;
@@ -344,6 +361,10 @@ export interface SiteSetting {
   creditThread?: number;
   creditReply?: number;
   creditDailyFirst?: number;
+  /** 精华有效期（天，后台可配；缺省 30/15/7）：设精华时写入 digest_until，到期由 cron 自动取消 */
+  digestDays1?: number;
+  digestDays2?: number;
+  digestDays3?: number;
   /** 注册审核开关（tt_check user_check：新注册用户 ok=0 待审核，未过审禁发帖回帖） */
   userCheck: boolean;
   /** 回收站开关（tt_check recycle：版主删除主题改为软删除 ok=-2） */

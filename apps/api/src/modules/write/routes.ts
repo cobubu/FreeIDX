@@ -10,20 +10,24 @@
  * 人机验证：发帖/回帖在参数解析后立刻校验 Turnstile token（附录 B 覆盖 登录/注册/发帖/回帖/找回密码/发码），早于任何 D1 读写。
  */
 import { Hono, type Context } from 'hono';
-import { Code, detectContentLang, normalizeContentLang, type CreatePostReq, type CreateThreadReq } from '@freeidx/shared';
+import { Code, detectContentLang, markdownToHtml, normalizeContentLang, type CreatePostReq, type CreateThreadReq } from '@freeidx/shared';
 import { AppError, ok } from '../../middleware/envelope';
 import type { D1b, Stmt } from '../../core/db';
 import type { Cache } from '../../core/cache';
 import { postMessageFmt } from '../../core/fmt';
+import { bumpListEpoch } from '../../core/cache/edge';
 import { canDeletePost, canUpdatePost, forumAccessMod, forumAccessUser } from '../../core/access';
 import { forumLangOf, loadSetting, loadViewer, reqIp } from '../../core/loaders';
 import { CheckStatus, checkOrNot, hasSeeCheck } from '../../core/check';
 import { attachKeysByPid, attachKeysByTid, postPurgeStmts, purgeR2Objects, threadPurgeStmts } from '../../core/purge';
 import { ipToLong } from '../../core/auth/session';
 import { verifyTurnstile } from '../../core/turnstile';
+import { guardFlood } from './flood';
 import { revokeAffectedUids, revokeForPostDelete, threadRevokeEntries, upgradeGroupsByCredits } from '../../core/points';
 import { associateAttachments } from '../attach/routes';
 import { localizeRemoteImages } from '../attach/remote';
+import { loadExtConfig } from '../../core/ext-store';
+import { LIGHT_EXT_ID, parseLightConfig } from '../../extensions/light';
 import { scheduleSeo } from '../seo/generate';
 import { getExecCtx, intParam, patchRuntime, readJson, type ReadEnv } from '../shared';
 import {
@@ -32,9 +36,11 @@ import {
   createThreadCore,
   emit,
   extractImageUrls,
-  extractSummary,
+  listSource,
+  summaryOf,
   loadAuthorRow,
   makeWriteActor,
+  normalizeTags,
   upgradeAfterGrant,
   type WriteActor,
   type WriteDeps,
@@ -85,6 +91,8 @@ async function createThread(c: Ctx): Promise<Response> {
   const core: Core = { db: c.get('db'), cache: c.get('cache') };
   const actor = await requireLogin(core, c);
   const b = await readJson<CreateThreadReq>(c);
+  const st = await loadSetting(core.cache, core.db);
+  await guardFlood(core.cache, actor.viewer.uid, 'thread', st.postInterval, t);
   // 人机验证只存在于浏览器入口；MCP 入口用令牌档位 + 每分钟限流替代（extensions/mcp/auth.ts）
   if (!(await verifyTurnstile(c.env, b.turnstileToken, reqIp(c)))) throw new AppError(Code.CAPTCHA_FAILED, t('auth.captchaFailed'));
   const r = await createThreadCore(
@@ -116,6 +124,9 @@ async function createReply(c: Ctx): Promise<Response> {
   const actor = await requireLogin(core, c);
   const tid = intParam(c.req.param('tid'));
   const b = await readJson<CreatePostReq>(c);
+  const st = await loadSetting(core.cache, core.db);
+  await guardFlood(core.cache, actor.viewer.uid, 'reply', st.replyInterval, t);
+  await guardFlood(core.cache, actor.viewer.uid, `reply:${tid}`, st.replySameInterval, t);
   if (!(await verifyTurnstile(c.env, b.turnstileToken, reqIp(c)))) throw new AppError(Code.CAPTCHA_FAILED, t('auth.captchaFailed'));
   const r = await createReplyCore(
     await writeDeps(c),
@@ -142,7 +153,17 @@ async function updatePost(c: Ctx): Promise<Response> {
   const core: Core = { db: c.get('db'), cache: c.get('cache') };
   const { viewer, ctx } = await requireLogin(core, c);
   const pid = intParam(c.req.param('pid'));
-  const b = await readJson<{ subject?: string; fid?: number; message: string; doctype?: number; attachAids?: number[]; contentBuy?: number; contentBuyType?: number }>(c);
+  const b = await readJson<{
+    subject?: string;
+    fid?: number;
+    message: string;
+    doctype?: number;
+    attachAids?: number[];
+    contentBuy?: number;
+    contentBuyType?: number;
+    /** 标签：与创建同口径，传递即整体覆盖（空数组 = 清空）；非首帖忽略 */
+    tags?: unknown;
+  }>(c);
 
   const post = await core.db
     .prepare<{ pid: number; tid: number; uid: number; isfirst: number }>('SELECT pid,tid,uid,isfirst FROM bbs_post WHERE pid = ?')
@@ -152,11 +173,11 @@ async function updatePost(c: Ctx): Promise<Response> {
   const tid = Number(post.tid);
   const isfirst = Number(post.isfirst) === 1;
   const thread = await core.db
-    .prepare<{ fid: number; closed: number; top: number; subject: string; uid: number; lang: string }>(
-      'SELECT fid,closed,top,subject,uid,lang FROM bbs_thread WHERE tid = ?',
+    .prepare<{ fid: number; closed: number; top: number; subject: string; uid: number; lang: string; content_buy: number }>(
+      'SELECT fid,closed,top,subject,uid,lang,content_buy FROM bbs_thread WHERE tid = ?',
     )
     .bind(tid)
-    .first<{ fid: number; closed: number; top: number; subject: string; uid: number; lang: string }>();
+    .first<{ fid: number; closed: number; top: number; subject: string; uid: number; lang: string; content_buy: number }>();
   if (!thread) throw new AppError(Code.NOT_FOUND, t('common.threadNotFound'));
   const fid = Number(thread.fid);
   if (!ctx.forumlist[fid]) throw new AppError(Code.NOT_FOUND, t('common.forumNotFound'));
@@ -177,6 +198,9 @@ async function updatePost(c: Ctx): Promise<Response> {
   const attachAids = [...(b.attachAids ?? []), ...localized.aids];
 
   const doctype = Number(b.doctype ?? 0);
+  /* 与创建同口径：doctype>10 是未知编辑器（0 传统 / 1 富文本 / 2 Markdown），落库后渲染层无法降级，
+     且列表/摘要抽取都按 doctype 分支——非法值会让正文以错误形态呈现（创建侧早有此闸门，编辑侧漏了）。 */
+  if (!Number.isFinite(doctype) || doctype > 10) throw new AppError(Code.VALIDATION_ERROR, t('write.doctypeUnsupported'));
   const fmt = postMessageFmt({ message, doctype, quotepid: 0 }, viewer.gid);
 
   const batchStmts: Stmt[] = [
@@ -211,6 +235,15 @@ async function updatePost(c: Ctx): Promise<Response> {
     }
     if (subject !== thread.subject) arr.subject = subject;
 
+    /* 标签：首帖可改（发帖页能选、编辑块原来没有 = 发布后标签无法补/删的根因）。
+       白名单口径与创建完全一致（normalizeTags + light 扩展的标签定义），
+       未提交该字段则不动——不能因一次正文编辑静默清空既有标签。 */
+    if (b.tags !== undefined) {
+      const lightCfg = parseLightConfig(await loadExtConfig(core.cache, core.db, LIGHT_EXT_ID));
+      const tags = normalizeTags(b.tags, new Set(lightCfg.tags.map((x) => x.name)));
+      batchStmts.push(core.db.prepare('UPDATE bbs_thread SET tags = ? WHERE tid = ?').bind(tags, tid) as unknown as Stmt);
+    }
+
     if (arr.subject !== undefined) {
       batchStmts.push(core.db.prepare('UPDATE bbs_thread SET subject = ? WHERE tid = ?').bind(subject, tid) as unknown as Stmt);
     }
@@ -231,23 +264,34 @@ async function updatePost(c: Ctx): Promise<Response> {
     // 收费设置：仅 allowsell 组提交收费字段时生效；
     // 「否」/空数/非法数 → 清 content_buy = 0（清空分支不回落 content_buy_type）。
     // 对非首帖编辑不误清所在主题价格——本项目按「仅首帖生效」处理；未提交该字段则不动。
+    /** 编辑后生效的收费价（本次提交了新价则以新价为准，否则沿用库内值）——
+        摘要/图片组必须按「编辑后」的价格决定是否剥离付费段，不能只看旧值。 */
+    let effBuy = Number(thread.content_buy) || 0;
     if (b.contentBuy !== undefined && Number(ctx.grouplist[viewer.gid]?.allowsell ?? 0) === 1) {
       const rawBuy = Math.trunc(Number(b.contentBuy));
       if (Number.isFinite(rawBuy) && rawBuy > 0) {
         const type = [1, 2, 3].includes(Number(b.contentBuyType)) ? Number(b.contentBuyType) : 1;
+        effBuy = Math.min(rawBuy, 9_999_999);
         batchStmts.push(
           core.db
             .prepare('UPDATE bbs_thread SET content_buy = ?, content_buy_type = ? WHERE tid = ?')
-            .bind(Math.min(rawBuy, 9_999_999), type, tid) as unknown as Stmt,
+            .bind(effBuy, type, tid) as unknown as Stmt,
         );
       } else {
+        effBuy = 0;
         batchStmts.push(core.db.prepare('UPDATE bbs_thread SET content_buy = 0 WHERE tid = ?').bind(tid) as unknown as Stmt);
       }
     }
-    // 列表图片组：首帖正文变更后重提取（列表缩略图随编辑同步）
-    batchStmts.push(core.db.prepare('UPDATE bbs_thread SET image_urls = ? WHERE tid = ?').bind(extractImageUrls(message), tid) as unknown as Stmt);
-    // 列表摘要：首帖正文变更后重提取（列表摘要随编辑同步）
-    batchStmts.push(core.db.prepare('UPDATE bbs_thread SET summary = ? WHERE tid = ?').bind(extractSummary(message), tid) as unknown as Stmt);
+    /* Markdown 主题：反规范化数据从渲染后的 HTML 抽取（原文没有 <img>，标题也未成块） */
+    const renderSrc = doctype === 2 ? markdownToHtml(message) : message;
+    // 列表图片组：首帖正文变更后重提取（列表缩略图随编辑同步）；付费帖从剥掉付费段的正文取图
+    batchStmts.push(
+      core.db.prepare('UPDATE bbs_thread SET image_urls = ? WHERE tid = ?').bind(extractImageUrls(listSource(renderSrc, effBuy)), tid) as unknown as Stmt,
+    );
+    // 列表摘要：同上，付费主题先剥 [ttPay] 段 / 回复可见段，避免首页摘要泄露受限正文
+    batchStmts.push(
+      core.db.prepare('UPDATE bbs_thread SET summary = ? WHERE tid = ?').bind(summaryOf(renderSrc, effBuy), tid) as unknown as Stmt,
+    );
   }
 
   // 编辑后重置审核：
@@ -268,6 +312,8 @@ async function updatePost(c: Ctx): Promise<Response> {
   }
 
   await core.db.batch(batchStmts);
+  /* 标题/摘要/价格/审核态都可能变：推进列表代际，游客列表立刻换新副本 */
+  await bumpListEpoch(core.cache);
   if (movedForum) await core.cache.del('forumlist');
   await associateAttachments({ db: core.db, env: c.env, uid: viewer.uid, tid, pid, isfirst, aids: attachAids });
   await emit(core, 'post:updated', { pid, tid, uid: Number(post.uid) });
@@ -319,7 +365,7 @@ async function deletePost(c: Ctx): Promise<Response> {
     // 主题级联删（复用 core/purge.threadPurgeStmts：按作者聚合回退 user.posts + 社交/购买孤儿清理 + 当日计数回退）。
     // `isfirst = 0`：首帖不计入 user.posts（发帖只 threads+1），否则作者计数会每删一贴多减 1 并漂成负数。
     const stmts: Stmt[] = [];
-    await threadPurgeStmts(core.db, { tid, fid, uid: Number(thread.uid) }, stmts);
+    const counted = await threadPurgeStmts(core.db, { tid, fid, uid: Number(thread.uid) }, stmts);
     // 积分回扣条目与附件 key 须在删除前读取楼层/附件
     const revokeEntries = await threadRevokeEntries(core.db, tid, Number(thread.uid));
     const attachKeys = await attachKeysByTid(core.db, tid);
@@ -330,7 +376,8 @@ async function deletePost(c: Ctx): Promise<Response> {
     for (const up of await upgradeGroupsByCredits(core, revokeAffectedUids(revokeEntries), ctx.grouplist)) {
       await emit(core, 'user:group-changed', { uid: up.uid, oldGid: up.oldGid, newGid: up.newGid });
     }
-    await patchRuntime(core, { threads: -1 });
+    if (counted) await patchRuntime(core, { threads: -1 });
+    else await bumpListEpoch(core.cache);
     await core.cache.del('forumlist');
     await emit(core, 'post:deleted', { pid, tid, uid: postUid });
     await emit(core, 'thread:deleted', { tid, fid });

@@ -21,6 +21,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useNavigate } from 'react-router';
 import { CONTENT_LANG_NATIVE_NAMES, FORUM_LANG_UNRESTRICTED, type ContentLang } from '@freeidx/shared';
 import { deleteForum, getForums, updateForum, createForum, uploadForumIcon } from '../api';
+import { buildForumIconDataUrl, refetchAsDataUrl } from '../logo-payload';
 import type { AdminForumRow, ForumInput } from '../types';
 import { useAdminT } from '../t';
 import { useBatchAction } from '../use-action';
@@ -28,6 +29,7 @@ import { useAuth } from '../../store/auth';
 import { Alert, Button, Card, ConfirmModal, ErrorState, Input, PageTitle, Select, Switch, cx } from '../ui';
 import { NameI18nModal } from '../NameI18nModal';
 import { Icon } from '../../components/icons';
+import { normForumColor } from '@freeidx/shared';
 
 /** 提交口径 = 服务端 PUT 的标量字段集（不带 access） */
 function scalarInput(r: AdminForumRow): ForumInput {
@@ -41,6 +43,10 @@ function scalarInput(r: AdminForumRow): ForumInput {
     icon: r.icon,
     /* 0029：版块栏图标显示开关（逐版块独立，1=显示 / 0=只显示版块名） */
     icon_show: r.icon_show,
+    /* 0038：版块名颜色（逐版块独立，#rrggbb，空 = 主题默认色） */
+    name_color: r.name_color,
+    /* 0039：无权限也显示版块入口（逐版块独立） */
+    show_locked: r.show_locked,
     moduids: r.moduids,
     seo_title: r.seo_title,
     seo_keywords: r.seo_keywords,
@@ -59,7 +65,7 @@ const DIFF_KEYS: (keyof ForumInput)[] = [
   'name', 'name_i18n', 'rank',
   'brief', 'brief_i18n',
   'announcement', 'announcement_i18n',
-  'accesson', 'orderby', 'icon', 'icon_show', 'moduids',
+  'accesson', 'orderby', 'icon', 'icon_show', 'name_color', 'show_locked', 'moduids',
   'seo_title', 'seo_title_i18n',
   'seo_keywords', 'seo_keywords_i18n',
   'parent_fid', 'lang',
@@ -101,6 +107,8 @@ function BLANK_FORUM(): AdminForumRow {
     orderby: 0,
     icon: 0,
     icon_show: 1,
+    name_color: '',
+    show_locked: 0,
     icon_file: '',
     icon_time: 0,
     icon_url: '',
@@ -128,6 +136,8 @@ export function ForumListPage() {
   const [notice, setNotice] = useState('');
   /** 折叠的一级版块 fid（默认全部展开）；驱动子版块显隐 */
   const [collapsed, setCollapsed] = useState<Set<number>>(new Set());
+  /** 一键重建图标进度（null=空闲；必须在任何 early return 之前声明，否则违反 hooks 顺序） */
+  const [rebuilding, setRebuilding] = useState<{ done: number; total: number } | null>(null);
   const toggleCollapsed = (fid: number) =>
     setCollapsed((s) => {
       const n = new Set(s);
@@ -192,13 +202,8 @@ export function ForumListPage() {
       return;
     }
     try {
-      const data = await new Promise<string>((resolve, reject) => {
-        const fr = new FileReader();
-        fr.onload = () => resolve(String(fr.result));
-        fr.onerror = () => reject(new Error(t('admin_image_read_failed', '图片读取失败')));
-        fr.readAsDataURL(file);
-      });
-      const d = await uploadForumIcon(r.fid, data);
+      /* 同上：先缩到 96px 再传（前台显示 17px） */
+      const d = await uploadForumIcon(r.fid, await buildForumIconDataUrl(file));
       setNotice('');
       setRows((prev) => prev.map((x) => (x.fid === r.fid ? { ...x, icon_url: d.icon_url } : x)));
     } catch (e) {
@@ -262,6 +267,33 @@ export function ForumListPage() {
     setConfirming(r);
   };
 
+  /**
+   * 一键重建图标：历史版块图标是原图直传（线上实测 1100px / 36KB，前台只显示 17px）。
+   * 这里把每张拉回来重编码到 96px 再覆盖上传，站长不用逐个重传。
+   */
+  const rebuildIcons = async () => {
+    const targets = rows.filter((r) => r.icon_url && r.fid > 0);
+    if (!targets.length) {
+      setNotice(t('admin_icon_rebuild_none', '没有已上传图标的版块，无需重建。'));
+      return;
+    }
+    setNotice('');
+    setRebuilding({ done: 0, total: targets.length });
+    let done = 0;
+    for (const r of targets) {
+      try {
+        const d = await uploadForumIcon(r.fid, await refetchAsDataUrl(r.icon_url));
+        setRows((prev) => prev.map((x) => (x.fid === r.fid ? { ...x, icon_url: d.icon_url } : x)));
+        done += 1;
+      } catch {
+        /* 单张失败不影响其余，最后统一报成功数 */
+      }
+      setRebuilding((p) => (p ? { done: p.done + 1, total: p.total } : p));
+    }
+    setRebuilding(null);
+    setNotice(t('admin_icon_rebuild_done', '已重建 {done}/{total} 个版块图标。', { done, total: targets.length }));
+  };
+
   return (
     <div className="space-y-3">
       <PageTitle>{t('forum_admin', '版块管理')}</PageTitle>
@@ -269,11 +301,18 @@ export function ForumListPage() {
         <Alert tone={batch.flash.tone}>{batch.flash.text}</Alert>
       )}
       {notice && <Alert tone="warn">{notice}</Alert>}
+      <div className="flex justify-end">
+        <Button variant="default" onClick={rebuildIcons} disabled={!!rebuilding}>
+          {rebuilding
+            ? t('admin_icon_rebuild_running', '正在重建 {done}/{total}…', { done: rebuilding.done, total: rebuilding.total })
+            : t('admin_icon_rebuild', '重建图标（压缩）')}
+        </Button>
+      </div>
       {!q.isPending && rows.length === 0 && <Card>{t('admin_no_forum_create', '还没有版块，点下方「[+]增加一行」建一个。')}</Card>}
 
       <Card>
         <div className="overflow-x-auto">
-          <table className="adm-table w-full min-w-[1160px] text-base">
+          <table className="adm-table w-full min-w-[1382px] text-base">
             <thead>
               <tr>
                 <th scope="col" className="whitespace-nowrap text-left font-medium">{t('forum_name', '名称')}</th>
@@ -284,6 +323,8 @@ export function ForumListPage() {
                 <th scope="col" className="w-[72px] whitespace-nowrap font-medium">{t('forum_icon', '图标')}</th>
                 <th scope="col" className="w-[170px] whitespace-nowrap font-medium">{t('admin_upload_icon', '上传图标')}</th>
                 <th scope="col" className="w-[100px] whitespace-nowrap font-medium">{t('forum_icon_show', '图标显示')}</th>
+                <th scope="col" className="w-[112px] whitespace-nowrap font-medium">{t('forum_name_color', '名称颜色')}</th>
+                <th scope="col" className="w-[110px] whitespace-nowrap font-medium">{t('forum_show_locked', '锁定可见')}</th>
                 <th scope="col" className="w-[100px] whitespace-nowrap font-medium">{t('forum_rank', '排序')}</th>
                 <th scope="col" className="w-[100px] whitespace-nowrap text-center font-medium">{t('forum_edit', '编辑')}</th>
                 <th scope="col" className="w-[100px] whitespace-nowrap text-center font-medium">{t('forum_delete', '删除')}</th>
@@ -385,6 +426,36 @@ export function ForumListPage() {
                         onChange={(v) => patch(r.fid, { icon_show: v ? 1 : 0 })}
                         title={t('forum_icon_show_hint', '控制首页版块栏是否显示该版块图标')}
                       />
+                    </td>
+                    {/* 0039：无权限也显示入口 —— 开=没权限的人也能在导航里看到这个版块，点进去是「仅会员可见」提示页 */}
+                    <td>
+                      <Switch
+                        checked={r.show_locked === 1}
+                        onChange={(v) => patch(r.fid, { show_locked: v ? 1 : 0 })}
+                        title={t('forum_show_locked_hint', '开启后：没有访问权限的用户也能在版块栏看到它，点进去提示「仅会员可见」；关闭则该版块对他们完全隐藏')}
+                      />
+                    </td>
+                    {/* 版块名颜色（0038）：原生取色器 + 清空；只影响名称文字色（版块栏/版块页标题/列表版块标签） */}
+                    <td>
+                      <div className="flex items-center justify-center gap-1">
+                        <input
+                          type="color"
+                          className="size-6 cursor-pointer rounded border border-line bg-card p-0"
+                          value={normForumColor(r.name_color) || '#2997f7'}
+                          aria-label={t('forum_name_color', '名称颜色')}
+                          title={t('forum_name_color_hint', '只改版块名的展示颜色；留空 = 主题默认色')}
+                          onChange={(e) => patch(r.fid, { name_color: e.target.value })}
+                        />
+                        <button
+                          type="button"
+                          className="rounded px-1 text-xs text-muted-2 transition-colors hover:text-ink"
+                          disabled={!normForumColor(r.name_color)}
+                          onClick={() => patch(r.fid, { name_color: '' })}
+                          title={t('forum_name_color_clear', '清除颜色')}
+                        >
+                          ✕
+                        </button>
+                      </div>
                     </td>
                     <td>
                       <Input type="number" className="w-[80px]" value={String(r.rank)} onChange={(e) => patch(r.fid, { rank: Number(e.target.value || 0) })} />

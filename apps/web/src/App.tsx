@@ -6,7 +6,7 @@
 import { Link, Route, Routes, useLocation } from 'react-router';
 import { Suspense, useEffect, useMemo, type ReactNode } from 'react';
 import { useT } from './lib/i18n';
-import { useAuth } from './store/auth';
+import { getBrandSnapshot, useAuth } from './store/auth';
 import { detectDevice } from './lib/device';
 import { Icon } from './components/icons';
 import { PageLoading } from './components/PageLoading';
@@ -51,6 +51,7 @@ const VipPlanPage = lazyPage(() => import('./admin/pages/VipPlanPage'), 'VipPlan
 const OrderAdminPage = lazyPage(() => import('./admin/pages/OrderAdminPage'), 'OrderAdminPage');
 const CardAdminPage = lazyPage(() => import('./admin/pages/CardAdminPage'), 'CardAdminPage');
 const PointsPage = lazyPage(() => import('./admin/pages/PointsPage'), 'PointsPage');
+const PayIncomePage = lazyPage(() => import('./admin/pages/PayIncomePage'), 'PayIncomePage');
 const NoticeAdminPage = lazyPage(() => import('./admin/pages/NoticeAdminPage'), 'NoticeAdminPage');
 const CheckPage = lazyPage(() => import('./admin/pages/CheckPage'), 'CheckPage');
 const AdminVPage = lazyPage(() => import('./admin/pages/AdminVPage'), 'AdminVPage');
@@ -107,6 +108,8 @@ function AdminRoutes() {
           <Route path="cards" element={<CardAdminPage />} />
           {/* 积分管理三档（本项目新增）：设置 / 用户积分 / 流水，同页按子路径切换 */}
           <Route path="points/*" element={<PointsPage />} />
+          {/* 付费收入：独立入口（同一份 IncomeCard，站长不必先点进「积分设置」再找标签） */}
+          <Route path="income" element={<PayIncomePage />} />
           <Route path="notices/*" element={<NoticeAdminPage />} />
           {/* 内容审核八档：待审/未过审 主题·回帖·用户 + 回收站 + 设置 */}
           <Route path="check/*" element={<CheckPage />} />
@@ -152,7 +155,9 @@ export function App() {
   const { pathname } = useLocation();
   /* 浏览器标签页图标：后台「基础设置」上传的 favicon（全局 setting 下发，前后台路由共用本组件）。
      index.html 里不预置 link，上传前保持无图标现状，上传后动态注入/更新。 */
-  const faviconUrl = useAuth((s) => s.setting?.favicon_url);
+  const settingFavicon = useAuth((s) => s.setting?.favicon_url);
+  /* bootstrap 未回来时用本地品牌快照兜底：否则每次刷新标签页图标先回到无图标/默认态 */
+  const faviconUrl = settingFavicon || getBrandSnapshot()?.faviconUrl;
   useEffect(() => {
     if (!faviconUrl) return;
     let link = document.querySelector<HTMLLinkElement>('link[rel="icon"]');

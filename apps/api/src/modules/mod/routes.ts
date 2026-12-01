@@ -27,6 +27,22 @@ import { core, getExecCtx, intParam, patchRuntime, type ReadEnv } from '../share
 type Ctx = Context<ReadEnv>;
 const now = () => Math.floor(Date.now() / 1000);
 
+/** 精华有效期默认值（天）：一级 30 / 二级 15 / 三级 7。后台「积分设置」可改（kv setting digest_days_1/2/3）。 */
+export const DIGEST_DAYS: Record<number, number> = { 1: 30, 2: 15, 3: 7 };
+
+/** 取站点实际生效的精华天数（后台未配置 → 默认值；配置 0 → 该档不过期） */
+export function digestDays(setting: { digestDays1?: number; digestDays2?: number; digestDays3?: number }): Record<number, number> {
+  const pick = (v: unknown, def: number): number => {
+    const n = Number(v);
+    return Number.isFinite(n) && v !== undefined && v !== null ? Math.max(0, Math.floor(n)) : def;
+  };
+  return {
+    1: pick(setting.digestDays1, DIGEST_DAYS[1]!),
+    2: pick(setting.digestDays2, DIGEST_DAYS[2]!),
+    3: pick(setting.digestDays3, DIGEST_DAYS[3]!),
+  };
+}
+
 interface ModThread {
   tid: number;
   fid: number;
@@ -132,6 +148,8 @@ export function modRoutes(): Hono<ReadEnv> {
     const value = Number(b.value ?? 0);
     // 置顶值域校验（top ∈ {0,1,2,3}）：任意值落库会破坏 top 语义，
     // 且列表快照查询按 `top BETWEEN 1 AND 2` / `= 3` 取数，非法值会让主题从所有列表消失。
+    /* 置顶三档：0 取消 / 1 本版置顶 / 2 本版强置（版块内排最前）/ 3 全站置顶（首页 + 所有版块）。
+       2 不占首页：服务端首页条件只认 top=3，强置只提升「本版块列表」的排序与视觉权重。 */
     if (action === 'top' && ![0, 1, 2, 3].includes(value)) {
       throw new AppError(Code.VALIDATION_ERROR, t('common.paramError'));
     }
@@ -145,6 +163,7 @@ export function modRoutes(): Hono<ReadEnv> {
     const notices: { recvuid: number; message: string }[] = [];
     /** 真删的 tid（runtime threads 回退 + SEO 失效）；软删除只进 seoTids（主题对公众不可见） */
     const purgedTids: number[] = [];
+    let purgedCounted = 0; // 真删的主题里「仍在计数中」的条数（被打回的主题已扣过，不重复扣）
     /** 真删主题内附件的 R2 key（batch 后尽力而为清理） */
     const purgeAttachKeys: string[] = [];
     const seoTids: number[] = [];
@@ -181,7 +200,7 @@ export function modRoutes(): Hono<ReadEnv> {
         executed.push({ tid, action: 'top' });
         notices.push({
           recvuid: Number(thread.uid),
-          message: noticeModHtml({ action: value === 3 ? 'top3' : value === 1 ? 'top1' : 'top0', tid, subject: String(thread.subject) }, t),
+          message: noticeModHtml({ action: top === 3 ? 'top3' : top === 2 ? 'top2' : top === 1 ? 'top1' : 'top0', tid, subject: String(thread.subject) }, t),
         });
       } else if (action === 'untop') {
         if (Number(thread.top) === 0) continue;
@@ -205,7 +224,13 @@ export function modRoutes(): Hono<ReadEnv> {
         }
       } else if (action === 'digest') {
         const digest = Math.max(0, Math.min(3, value));
-        stmts.push(db.prepare('UPDATE bbs_thread SET digest = ? WHERE tid = ?').bind(digest, tid) as unknown as Stmt);
+        /* 精华时效：天数取后台设置（digest_days_1/2/3，缺省 30/15/7）；
+           取消精华（0）清空到期时间；设为 0 天 = 该档不过期。到期由 cronFiveMin 把 digest 归零。 */
+        const days = digest > 0 ? Math.max(0, Number(digestDays(setting)[digest] ?? 0)) : 0;
+        const until = days > 0 ? ts + days * 86400 : 0;
+        stmts.push(
+          db.prepare('UPDATE bbs_thread SET digest = ?, digest_until = ? WHERE tid = ?').bind(digest, until, tid) as unknown as Stmt,
+        );
         // 精华差额结算登记（新级别奖励 − 旧级别奖励，三币种各补差额），待主批次落库后统一结算
         digestSettlements.push({ uid: Number(thread.uid), tid, before: Number(thread.digest), after: digest });
 
@@ -225,7 +250,7 @@ export function modRoutes(): Hono<ReadEnv> {
 
           // 软删除不发版务通知（通知挂在真删路径）
         } else {
-          await threadPurgeStmts(db, thread, stmts);
+          if (await threadPurgeStmts(db, thread, stmts)) purgedCounted++;
           // 积分回扣条目与附件 R2 key 须在删除语句执行前读取
           revokeEntries.push(...(await threadRevokeEntries(db, tid, Number(thread.uid))));
           purgeAttachKeys.push(...(await attachKeysByTid(db, tid)));
@@ -303,7 +328,7 @@ export function modRoutes(): Hono<ReadEnv> {
     if (touchedForumlist) await cache.del('forumlist');
 
 
-    if (purgedTids.length) await patchRuntime({ db, cache }, { threads: -purgedTids.length });
+    if (purgedCounted) await patchRuntime({ db, cache }, { threads: -purgedCounted });
     if (seoTids.length) await invalidateSeo({ db, cache }, c, seoTids);
 
     const rt = await getExtensions(cache, db, undefined, { preloadConfigs: false });

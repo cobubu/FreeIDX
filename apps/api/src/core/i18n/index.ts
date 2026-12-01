@@ -30,6 +30,21 @@ export const L = (a: string, b: string, c: string, d: string, e: string, f: stri
 });
 
 export const API_MESSAGES: Record<string, MsgDict> = {
+  /* ---------------- 内容占位（落库文案，不属于接口 envelope） ---------------- */
+  'post.paidSummaryNote': M(
+    '（付费内容，购买后可见）',
+    '（付費內容，購買後可見）',
+    '(Paid content, visible after purchase)',
+    '(Платный контент, доступен после покупки)',
+    '(เนื้อหาที่ต้องชำระเงิน จะแสดงหลังซื้อ)',
+    '(Kostenpflichtiger Inhalt, nach dem Kauf sichtbar)',
+    '（有料コンテンツ。購入後に表示されます）',
+    '(유료 콘텐츠, 구매 후 표시됩니다)',
+    '(Contenido de pago, visible tras la compra)',
+    '(Contenu payant, visible après achat)',
+  ),
+
+
   /* ---------------- 通用 ---------------- */
   'common.serverError': M('服务器错误', '伺服器錯誤', 'Server error', 'Ошибка сервера', 'ข้อผิดพลาดของเซิร์ฟเวอร์', 'Serverfehler', 'サーバーエラー', '서버 오류', 'Error del servidor', 'Erreur du serveur'),
   'common.systemBusy': M('系统繁忙，请稍后再试', '系統繁忙，請稍後再試', 'System busy, please try again later', 'Система занята, попробуйте позже', 'ระบบไม่พร้อม กรุณาลองใหม่ภายหลัง', 'System ausgelastet, bitte später erneut versuchen', 'システムが混雑しています。しばらくしてからお試しください', '시스템이 혼잡합니다. 잠시 후 다시 시도해 주세요', 'Sistema ocupado, inténtalo de nuevo más tarde', 'Système occupé, réessayez plus tard'),
@@ -158,6 +173,7 @@ export const API_MESSAGES: Record<string, MsgDict> = {
   'write.doctypeUnsupported': M('不支持的文档类型', '不支援的文件類型', 'Unsupported doctype', 'Неподдерживаемый тип документа', 'ไม่รองรับประเภทเอกสารนี้', 'Nicht unterstützter Doctype', '未対応のドキュメント形式です', '지원하지 않는 문서 형식입니다', 'Tipo de documento no admitido', 'Type de document non pris en charge'),
   'write.postCreateFailed': M('创建帖子失败', '建立帖子失敗', 'Failed to create post', 'Не удалось создать сообщение', 'สร้างโพสต์ไม่สำเร็จ', 'Beitrag erstellen fehlgeschlagen', '投稿の作成に失敗しました', '게시글 생성 실패', 'Fallo al crear la publicación', 'Échec de création du message'),
   'write.threadCreateFailed': M('创建主题失败', '建立主題失敗', 'Failed to create thread', 'Не удалось создать тему', 'สร้างกระทู้ไม่สำเร็จ', 'Beitrag erstellen fehlgeschlagen', 'スレッドの作成に失敗しました', '스레드 생성 실패', 'Fallo al crear el tema', 'Échec de création du sujet'),
+  'write.tooFast': M('操作太快，请 {n} 秒后再试', '操作太快，請 {n} 秒後再試', 'Too fast — please try again in {n}s', 'Слишком часто — повторите через {n} с', 'เร็วเกินไป กรุณาลองใหม่ใน {n} วินาที', 'Zu schnell — bitte in {n}s erneut versuchen', '{n} 秒後に再試行してください', '{n}초 후에 다시 시도해 주세요', 'Demasiado rápido — inténtalo en {n}s', 'Trop rapide — réessayez dans {n} s'),
   'write.replyFailed': M('回帖失败', '回覆失敗', 'Failed to reply', 'Не удалось ответить', 'ตอบกลับไม่สำเร็จ', 'Antworten fehlgeschlagen', '返信に失敗しました', '답글 실패', 'Fallo al responder', 'Échec de la réponse'),
   'write.threadCreated': M('主题创建成功', '主題建立成功', 'Thread created', 'Тема создана', 'สร้างกระทู้สำเร็จ', 'Beitrag erstellt', 'スレッドを作成しました', '스레드가 생성되었습니다', 'Tema creado', 'Sujet créé'),
   'write.replyDone': M('回帖成功', '回覆成功', 'Reply posted', 'Ответ отправлен', 'ตอบกลับสำเร็จ', 'Antwort gesendet', '返信しました', '답글이 등록되었습니다', 'Respuesta publicada', 'Réponse publiée'),
@@ -216,6 +232,7 @@ export const API_MESSAGES: Record<string, MsgDict> = {
   'notice.modMoveSuffix': M(' 到 {forum}', ' 到 {forum}', ' to {forum}', ' в {forum}', ' ไปที่ {forum}', ' nach {forum}', '：移動先 {forum}', ' → {forum}', ' a {forum}', ' vers {forum}'),
   'notice.forumWrap': M('【{name}】', '【{name}】', '[{name}]', '[{name}]', '[{name}]', '[{name}]', '【{name}】', '[{name}]', '[{name}]', '[{name}]'),
   'notice.modTop1': M('板块置顶', '板塊置頂', 'pinned in board', 'закрепил в разделе', 'ปักหมุดในบอร์ด', 'im Board gepinnt', '板内ピン留め', '게시판 고정', 'fijado en el foro', 'épinglé dans le forum'),
+  'notice.modTop2': M('本版强置顶', '本版強置頂', 'highlighted at top of board', 'закрепил с выделением в разделе', 'ปักหมุดเด่นในบอร์ด', 'im Board hervorgehoben', '板内強調ピン留め', '게시판 강조 고정', 'destacado en el foro', 'mis en avant dans le forum'),
   'notice.modTop3': M('全站置顶', '全站置頂', 'pinned globally', 'закрепил на сайте', 'ปักหมุดทั้งไซต์', 'global gepinnt', '全サイトピン留め', '전체 고정', 'fijado globalmente', 'épinglé globalement'),
   'notice.modTop0': M('取消置顶', '取消置頂', 'unpinned', 'открепил', 'เลิกปักหมุด', 'Anpinnung aufgehoben', 'ピン留め解除', '고정 해제', 'desfijado', 'désépinglé'),
   'notice.modClose1': M('关闭处理', '關閉處理', 'closed', 'закрыл', 'ปิดกระทู้', 'geschlossen', 'クローズ', '닫음', 'cerrado', 'fermé'),
@@ -237,6 +254,7 @@ export const API_MESSAGES: Record<string, MsgDict> = {
   'credits.paidSuccess': M('付费成功', '付費成功', 'Payment successful', 'Оплата прошла', 'ชำระเงินสำเร็จ', 'Zahlung erfolgreich', '購入しました', '결제 성공', 'Pago realizado', 'Paiement réussi'),
   'credits.threadNotPaid': M('该主题无需付费', '該主題無需付費', 'This thread does not require payment', 'Эта тема не требует оплаты', 'กระทู้นี้ไม่ต้องชำระเงิน', 'Dieser Beitrag ist kostenlos', 'このスレッドは有料ではありません', '이 스레드는 유료가 아닙니다', 'Este tema no requiere pago', 'Ce sujet ne nécessite aucun paiement'),
   'credits.insufficientWithType': M('您的{credit}不足，无法执行此操作!', '您的{credit}不足，無法執行此操作!', 'Not enough {credit} for this action!', 'Недостаточно {credit} для этой операции!', '{credit}ไม่เพียงพอ ทำรายการไม่ได้!', 'Nicht genug {credit} für diese Aktion!', '{credit}が不足しているため実行できません！', '{credit}이(가) 부족하여 실행할 수 없습니다!', '¡{credit} insuficiente para esta acción!', '{credit} insuffisant pour cette action !'),
+  'credits.payShortfall': M('当前{credit}{balance}，本贴需 {price}，还差 {short}。可通过每日签到、发帖或回帖获取。', '目前{credit}{balance}，本貼需 {price}，還差 {short}。可透過每日簽到、發文或回覆取得。', 'You have {balance} {credit}; this thread costs {price}, short by {short}. Earn more by daily check-in, posting or replying.', 'У вас {balance} {credit}; нужно {price}, не хватает {short}. Можно получить за вход, темы и ответы.', 'คุณมี {credit} {balance} กระทู้นี้ต้องใช้ {price} ขาดอีก {short} รับเพิ่มได้จากการเช็คอิน โพสต์ หรือตอบกลับ', 'Du hast {balance} {credit}; benötigt {price}, es fehlen {short}. Mehr durch Check-in, Beiträge oder Antworten.', '現在の{credit}は{balance}、このスレッドには{price}必要で{short}不足しています。毎日チェックイン・投稿・返信で獲得できます。', '{credit} 잔액 {balance}, 이 스레드 {price} 필요, {short} 부족합니다. 매일 출석·글쓰기·댓글로 획득할 수 있습니다.', 'Tienes {balance} {credit}; este tema cuesta {price}, faltan {short}. Consíguelos con check-in diario, publicando o respondiendo.', 'Vous avez {balance} {credit} ; ce sujet coûte {price}, il manque {short}. Gagnez-en par check-in, publication ou réponse.'),
   'credits.insufficient': M('您的积分不足，无法执行此操作!', '您的積分不足，無法執行此操作!', 'Not enough credits for this action!', 'Недостаточно кредитов!', 'คะแนนไม่เพียงพอ ทำรายการไม่ได้!', 'Nicht genug Credits!', 'ポイントが不足しているため実行できません！', '포인트가 부족하여 실행할 수 없습니다!', '¡Créditos insuficientes!', 'Crédits insuffisants !'),
   'credits.exchangeRateLimited': M('每10分钟只能兑换一次，您兑换过于频繁！', '每10分鐘只能兌換一次，您兌換過於頻繁！', 'One exchange per 10 minutes; too frequent', 'Один обмен в 10 минут; слишком часто', 'แลกเปลี่ยนได้ทุก 10 นาที คุณทำถี่เกินไป!', 'Ein Umtausch pro 10 Minuten; zu häufig', '10分ごとに1回のみ交換できます。頻繁すぎます！', '10분마다 한 번만 교환할 수 있습니다. 너무 잦습니다!', 'Un canje cada 10 minutos; demasiado frecuente', 'Un échange toutes les 10 minutes ; trop fréquent'),
   'credits.exchangeDisabled': M('未开启该兑换方式', '未開啟該兌換方式', 'This exchange method is disabled', 'Этот способ обмена отключён', 'ปิดใช้งานวิธีแลกเปลี่ยนนี้', 'Diese Umtauschart ist deaktiviert', 'この交換方法は無効です', '이 교환 방식은 비활성화되었습니다', 'Este método de canje está desactivado', 'Cette méthode d’échange est désactivée'),
@@ -411,6 +429,7 @@ export const API_MESSAGES: Record<string, MsgDict> = {
   'admin.gidInvalid': M('用户组 ID 无效', '使用者組 ID 無效', 'Invalid group ID', 'Неверный ID группы', 'GID ไม่ถูกต้อง', 'Ungültige Gruppen-ID', 'グループIDが無効です', '그룹 ID가 잘못되었습니다', 'ID de grupo inválido', 'ID de groupe invalide'),
   'admin.systemGroupProtected': M('系统保留用户组不可删除', '系統保留使用者組不可刪除', 'System groups cannot be deleted', 'Системные группы удалять нельзя', 'ห้ามลบกลุ่มระบบ', 'Systemgruppen können nicht gelöscht werden', 'システム予約グループは削除できません', '시스템 예약 그룹은 삭제할 수 없습니다', 'Los grupos del sistema no se pueden eliminar', 'Les groupes système ne peuvent pas être supprimés'),
   'admin.groupInvalid': M('用户组无效', '使用者組無效', 'Invalid group', 'Неверная группа', 'กลุ่มไม่ถูกต้อง', 'Ungültige Gruppe', 'グループが不正です', '그룹이 잘못되었습니다', 'Grupo inválido', 'Groupe invalide'),
+  'admin.lastAdminProtected': M('这是最后一名管理员，不能降为普通用户组（请先把其他人设为管理员）', '這是最後一名管理員，不能降為一般使用者組（請先將其他人設為管理員）', 'This is the last admin account and cannot be demoted (promote another admin first)', 'Это последний администратор — понизить нельзя (сначала назначьте другого администратора)', 'นี่คือผู้ดูแลคนสุดท้าย ไม่สามารถลดระดับได้ (ตั้งผู้ดูแลคนอื่นก่อน)', 'Dies ist der letzte Administrator und kann nicht herabgestuft werden (zuerst einen weiteren Administrator anlegen)', '最後の管理者のため降格できません（先に別の管理者を設定してください）', '마지막 관리자이므로 강등할 수 없습니다 (먼저 다른 관리자를 지정하세요)', 'Es el último administrador y no se puede degradar (asigna antes otro administrador)', 'C’est le dernier administrateur : impossible de le rétrograder (désignez d’abord un autre admin)'),
   'admin.createFailed': M('创建失败', '建立失敗', 'Failed to create', 'Не удалось создать', 'สร้างไม่สำเร็จ', 'Erstellen fehlgeschlagen', '作成に失敗しました', '생성 실패', 'Fallo al crear', 'Échec de la création'),
   'admin.okStatusInvalid': M('审核状态需为 1（通过）/ 0（待审核）/ -1（未通过）', '審核狀態需為 1（通過）/ 0（待審核）/ -1（未通過）', 'ok must be 1 (approved) / 0 (pending) / -1 (rejected)', 'ok — 1 (одобрено) / 0 (на проверке) / -1 (отклонено)', 'ok ต้องเป็น 1 (ผ่าน) / 0 (รอตรวจ) / -1 (ไม่ผ่าน)', 'ok muss 1 / 0 / -1 sein', 'okは1（承認）/0（審査中）/ -1（却下）で指定', 'ok은 1(승인)/0(대기)/-1(미승인)이어야 합니다', 'ok debe ser 1 / 0 / -1', 'ok doit être 1 / 0 / -1'),
   'admin.adminUndeletable': M('管理员不可删除', '管理員不可刪除', 'Admins cannot be deleted', 'Администратора удалить нельзя', 'ห้ามลบผู้ดูแล', 'Administratoren können nicht gelöscht werden', '管理者は削除できません', '관리자는 삭제할 수 없습니다', 'Los admins no se pueden eliminar', 'Les admins ne peuvent pas être supprimés'),
@@ -459,6 +478,13 @@ export const API_MESSAGES: Record<string, MsgDict> = {
 export type ApiT = (key: ApiKey, params?: Record<string, string | number>) => string;
 
 /** 缺省翻译器（zh-cn）：核心纯函数可选参数与 handleError 兜底用 */
+
+/** 付费摘要占位文案（落库用，非 envelope）：默认 zh-cn；读取层若需按读者语言出提示，可再传 lang */
+export function paidSummaryNote(lang: string = 'zh-cn'): string {
+  const e = API_MESSAGES['post.paidSummaryNote'];
+  return e?.[lang as Locale] ?? e?.['zh-cn'] ?? '';
+}
+
 export const t0: ApiT = (key, params) => translate(key, 'zh-cn', params);
 
 function translate(key: ApiKey, lang: string, params?: Record<string, string | number>): string {

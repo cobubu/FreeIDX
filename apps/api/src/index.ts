@@ -8,7 +8,7 @@ import { AVAILABLE_LOCALES, DEFAULT_LOCALE, localizedSetting, siteDescriptionOf,
 import type { Env } from './types/env';
 import { D1b } from './core/db';
 import { Cache } from './core/cache';
-import { edgeCache, setSwrDispatcher, shellCache } from './core/cache/edge';
+import { edgeCache, isCacheEligible, setSwrDispatcher, shellCache } from './core/cache/edge';
 import { ok, handleError, handleNotFound } from './middleware/envelope';
 import { runlevel } from './middleware/runlevel';
 import { csrf } from './middleware/csrf';
@@ -21,6 +21,7 @@ import { getExtensions } from './core/extensions';
 import { classifyUserAgent, matchRegisteredPath } from './core/crawler';
 import { prerender, seoCoreRoutes } from './modules/seo/core';
 import { loadSetting } from './core/loaders';
+import { loadExtConfig } from './core/ext-store';
 import { loadPreloadMap, shellPreloadTags } from './core/preload-map';
 import { listPreloadScript, threadPreloadScript } from './core/shell-preload';
 import { loadThemeId } from './core/theme';
@@ -83,6 +84,32 @@ app.use('*', async (c, next) => {
 });
 
 /**
+ * 基础安全响应头（全站，含壳页 / 预渲染 / 静态资源）：
+ *  - nosniff：阻止浏览器按内容嗅探 MIME（上传的 .js/.txt 被当脚本执行的老问题）；
+ *  - Referrer-Policy：跨站只带 origin，避免帖内链接把完整 URL（含 tid/uid）带给第三方；
+ *  - X-Frame-Options：禁止被外站 iframe 套壳（点击劫持）；站内视频是「页面内嵌 iframe」，不受影响；
+ *  - Permissions-Policy：默认关掉摄像头/麦克风/定位，需要时由具体功能再申请；
+ *  - HSTS 只对 https 响应下发（本地 http 预览不写死浏览器）。
+ * CSP 暂不下发：Turnstile / AdSense / 主题自定义脚本的来源不可枚举，硬上会打断登录与广告；
+ * 与「先修确定的洞、再谈策略」的取舍一致，后续可按站点配置逐项放开。
+ */
+app.use('*', async (c, next) => {
+  await next();
+  try {
+    const h = c.res.headers;
+    if (!h.has('X-Content-Type-Options')) h.set('X-Content-Type-Options', 'nosniff');
+    if (!h.has('Referrer-Policy')) h.set('Referrer-Policy', 'strict-origin-when-cross-origin');
+    if (!h.has('X-Frame-Options')) h.set('X-Frame-Options', 'SAMEORIGIN');
+    if (!h.has('Permissions-Policy')) h.set('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+    if (c.req.url.startsWith('https://') && !h.has('Strict-Transport-Security')) {
+      h.set('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+    }
+  } catch {
+    /* Cache API 命中的响应头可能带 immutable guard：加不上就跳过，不影响响应本身 */
+  }
+});
+
+/**
  * CORS 只挂 /api（历史上是 `'*'`）：壳页与静态资源都是同源访问，跨域头对它们毫无意义，
  * 却会带来两个真实副作用 ——
  *   ① `Vary: Origin` 让 CDN/浏览器把壳页视为按 Origin 变化，直接挡掉壳页的边缘缓存；
@@ -123,6 +150,21 @@ app.use('*', canonicalHostRedirect());
 // 边缘响应缓存（§7 读取屏障）：游客匿名只读接口命中即返回，不走 runlevel 的 setting 查询。
 // 必须挂在 cors 之后（命中响应同样要带跨域头）、runlevel 之前（否则省不掉 D1 读）。
 app.use('*', edgeCache());
+/**
+ * 登录态响应一律禁止共享缓存（B 级加固）。
+ *
+ * 现状：成功信封不带缓存头。Worker 自己不会缓存它们（edgeCache 只吃白名单），Cloudflare 默认也不缓存
+ * JSON —— 但如果哪天在面板加了「Cache Everything」规则、或前置了自建 CDN/反代，`/api/bootstrap`
+ * 这种带 `me` 的 200 就会被按 URL 存成一份副本，下一个访客直接读到别人的账号信息。
+ * 这里按「缓存资格」判定（isCacheEligible）：游客请求与公共只读白名单保持原样（那些本就是全站同值），
+ * 其余带登录轨 Cookie 的响应补 private，让任何中间层都没有资格存。
+ */
+app.use('/api/*', async (c, next) => {
+  await next();
+  if (c.res.headers.has('cache-control')) return;
+  if (isCacheEligible({ headers: c.req.raw.headers }, c.req.path)) return;
+  c.res.headers.set('Cache-Control', 'private, no-store');
+});
 // 词条翻译器（i18n 基建）：语言协商挂 c.set('t')（读穿缓存，命中零 D1）；
 // 挂在 edgeCache 之后——边缘缓存命中时响应已定稿，不执行；/api/health 与 runlevel 同口径跳过（不查库）；
 // setting 装载失败（如 kv 损坏/缓存绑定缺失）回落 zh-cn 缺省翻译器，不阻断请求。
@@ -322,7 +364,20 @@ async function injectShell(
   res: Response,
   themeId: string,
   siteLang: string,
-  site: { title: string; description: string; favicon?: string; contentLang?: number } | null = null,
+  site: {
+    title: string;
+    description: string;
+    favicon?: string;
+    contentLang?: number;
+    /** 站点名与后台上传 logo：随壳页下发，前端首帧就能画对 logo，不必等 bootstrap */
+    sitename?: string;
+    logo?: string;
+    /** 正文字体档位（0=系统默认 1=HarmonyOS 2=得意黑）：只有 1 档才预载中文字体分片，
+     * 否则 0 档也会白下一片 woff2（preloaded but not used） */
+    fontStyle?: number;
+    /** 站长设为「全站固定暗色」：首帧就给 <html> 打 dark，避免白底闪一下 */
+    darkFirst?: boolean;
+  } | null = null,
   preloadHtml = '',
 ): Promise<Response> {
   try {
@@ -343,6 +398,10 @@ async function injectShell(
       `<script>window.__FI_THEME__=${JSON.stringify(themeId)};` +
       `window.__FI_LANG__=${JSON.stringify(siteLang)};` +
       `window.__FI_CONTENT_LANG_MODE__=${JSON.stringify(contentLangMode)};` +
+      /* 品牌：首帧 logo / 站点名。未注入时前端回落到本地快照，再回落到内置字标 */
+      `window.__FI_BRAND__=${JSON.stringify({ sitename: site?.sitename ?? '', logo: site?.logo ?? '' })};` +
+      /* 字体档位：仅 1 档（HarmonyOS）才在下面预载分片；0/2 档不预载，避免白下一片字体 */
+      `var FI_F=${Math.min(2, Math.max(0, Number(site?.fontStyle ?? 0) || 0))};` +
       `var FI_L=${JSON.stringify(AVAILABLE_LOCALES)};` +
       `function fiM(a){for(var i=0;i<a.length;i++){var t=String(a[i]||"").toLowerCase().replace(/_/g,"-");` +
       `if(!t)continue;if(FI_L.indexOf(t)>=0)return t;var b=t.split("-")[0];` +
@@ -356,7 +415,7 @@ async function injectShell(
       /* 字体预载：弱网/省流量跳过（字体是 swap，不预载只是晚一点换字体，不阻塞文本） */
       `try{var fc=navigator.connection||navigator.mozConnection||navigator.webkitConnection;` +
       `var fs=!!(fc&&(fc.saveData||/^(slow-2g|2g|3g)$/.test(fc.effectiveType||"")));` +
-      `if(/^zh/.test(fiG)&&!fs){var k=document.createElement("link");` +
+      `if(FI_F===1&&/^zh/.test(fiG)&&!fs){var k=document.createElement("link");` +
       `k.rel="preload";k.as="font";k.type="font/woff2";k.crossOrigin="";` +
       `k.href=${JSON.stringify(CJK_FONT_URL)};document.head.appendChild(k)}}catch(e){}</script>`;
     /**
@@ -373,6 +432,9 @@ async function injectShell(
            * 不必等 JS 启动后由 App.tsx 再设。爬虫侧 prerender 同一口径（seo/core.ts）。
            * 多尺寸派生见 core/fmt.ts 的 iconLinkTags：标签页只取 32×32，避免下载数百 KB 原图。 */
           site.favicon ? iconLinkTags(site.favicon) : '',
+          /* 顶栏 logo 预载：logo 是刷新首屏第一眼看到的东西，元数据下发后立刻开始下载，
+           * 不必等 JS 解析完、bootstrap 回来才发起请求（曾被用户描述为"刷新先闪原版字标"） */
+          site.logo ? `<link rel="preload" as="image" href="${escAttr(String(site.logo))}">` : '',
           site.description ? `<meta name="description" content="${escAttr(site.description)}">` : '',
           `<meta property="og:type" content="website">`,
           `<meta property="og:title" content="${escAttr(site.title)}">`,
@@ -383,11 +445,21 @@ async function injectShell(
       site && /<title>[\s\S]*?<\/title>/i.test(html)
         ? html.replace(/<title>[\s\S]*?<\/title>/i, `<title>${escAttr(site.title)}</title>`)
         : html;
+    /* 站长设「全站固定暗色」：直接给 <html> 打 dark，首帧即是暗色（白底闪一下是这类强制配色最常见的投诉）。
+       自选档不加，交给前端按访客选择/时段决定。 */
+    const themed =
+      site?.darkFirst === true
+        ? shell.replace(/<html\b([^>]*)>/i, (_m, attrs: string) =>
+            /\bclass\s*=/i.test(attrs)
+              ? `<html${attrs.replace(/\bclass\s*=\s*(['"])(.*?)\1/i, (_mm, q: string, c: string) => `class=${q}${c} dark${q}`)}>`
+              : `<html${attrs} class="dark">`,
+          )
+        : shell;
     // 优先注入 </head>（脚本在任何业务脚本之前求值）；无 head 时退化到 </body>；都没有则原样返回文本
-    const out = shell.includes('</head>')
-      ? shell.replace('</head>', `${preloadHtml}${metaHtml}${script}</head>`)
-      : shell.includes('</body>')
-        ? shell.replace('</body>', `${preloadHtml}${metaHtml}${script}</body>`)
+    const out = themed.includes('</head>')
+      ? themed.replace('</head>', `${preloadHtml}${metaHtml}${script}</head>`)
+      : themed.includes('</body>')
+        ? themed.replace('</body>', `${preloadHtml}${metaHtml}${script}</body>`)
         : null;
     if (out === null) return new Response(html, res);
     const headers = new Headers(res.headers);
@@ -395,6 +467,12 @@ async function injectShell(
     headers.delete('content-length');
     headers.delete('etag');
     headers.delete('content-encoding');
+    /**
+     * 壳页绝不进边缘/浏览器缓存：它引用的是带 hash 的 assets，发版后旧壳会指向已删除的 chunk，
+     * 表现为「刷新后一直加载中」（Suspense 回落永不结束）。assets 本身仍是 immutable 长缓存，
+     * 这里只牺牲一次 HTML 回源。
+     */
+    headers.set('cache-control', 'no-store');
     return new Response(out, { status: res.status, statusText: res.statusText, headers });
   } catch {
     return res;
@@ -405,8 +483,31 @@ async function injectShell(
 // 否则 BrowserRouter 深链直访会拿到 JSON 404。/api、/files 保持 JSON；
 // 干净路径由本函数显式取 index.html 壳（爬虫分支已在 prerender() 处理），
 // 带扩展名的路径一律 404 —— 静态层是 not_found_handling="none"，不会拿 HTML 顶替缺失的 .js。
+/**
+ * 搜索引擎根目录验证文件（百度 / Bing）。
+ * 静态资源层对 `.html` 有「干净 URL」重写（历史上 307 到无扩展名，验证必然失败），
+ * 且这类文件必须**原样、200、固定内容**返回，最稳的做法是 Worker 直接应答，不进资产层。
+ */
+const SITE_VERIFY_FILES: Record<string, { body: string; type: string }> = {
+  '/baidu_verify_codeva-dYL2lJb6o3.html': {
+    body: '8c837c44bdc98bdf6e4fa98277962b6e',
+    type: 'text/html; charset=utf-8',
+  },
+  '/BingSiteAuth.xml': {
+    body: '<?xml version="1.0"?>\n<users>\n\t<user>148417420F64CBD66D2AED577EA5C3BA</user>\n</users>\n',
+    type: 'application/xml; charset=utf-8',
+  },
+};
+
 app.notFound(async (c) => {
   const p = c.req.path;
+  /* 站点验证文件：原样 200，优先于任何静态/壳页逻辑 */
+  const verifier = SITE_VERIFY_FILES[p];
+  if (verifier) {
+    return new Response(verifier.body, {
+      headers: { 'content-type': verifier.type, 'cache-control': 'public, max-age=3600' },
+    });
+  }
   if (p === '/api' || p === '/files' || p.startsWith('/api/') || p.startsWith('/files/')) {
     return handleNotFound(c);
   }
@@ -450,9 +551,14 @@ app.notFound(async (c) => {
    */
   const res = await c.env.ASSETS.fetch(new Request(new URL('/index.html', c.req.url)));
   if (!res.ok || !res.headers.get('content-type')?.includes('text/html')) return handleNotFound(c);
-  const themeId = await loadThemeId(c.get('cache'), c.get('db'));
-  // 站点语言：非法/读取失败回落 DEFAULT_LOCALE（与改版前「无注入」时的行为一致）
-  const setting = await loadSetting(c.get('cache'), c.get('db')).catch(() => null);
+  /* 三份站点级配置互相独立：并行取，避免壳页串行多付 RTT（都是三层缓存，命中时近乎零成本） */
+  const [themeId, setting, lightCfg] = await Promise.all([
+    loadThemeId(c.get('cache'), c.get('db')),
+    // 站点语言：非法/读取失败回落 DEFAULT_LOCALE（与改版前「无注入」时的行为一致）
+    loadSetting(c.get('cache'), c.get('db')).catch(() => null),
+    /* 正文字体档位来自扩展配置 ext:light:config（不是 setting 本身）：只有选 1（HarmonyOS）才预载字体分片 */
+    loadExtConfig(c.get('cache'), c.get('db'), 'light').catch(() => ({}) as Record<string, unknown>),
+  ]);
   const siteLang = setting && AVAILABLE_LOCALES.includes(setting.lang) ? setting.lang : DEFAULT_LOCALE;
   /* 站点级语义按站点语言取词（与 newPageMeta 的爬虫产物同一口径，不随访客界面语言变） */
   const site = setting ? localizedSetting(setting, siteLang) : null;
@@ -473,6 +579,11 @@ app.notFound(async (c) => {
           favicon: site.favicon_url ? String(site.favicon_url) : '',
           /* 内容语言默认筛选模式：让前端首帧就能算出列表的 ?lang=，不必等 bootstrap */
           contentLang: Number(site.contentLang ?? 0),
+          sitename: String(site.sitename ?? ''),
+          logo: site.logo_url ? String(site.logo_url) : '',
+          /* 正文字体档位：与 themes/light/Layout 的 font-harmony 判定同一口径（body_font_style） */
+          fontStyle: Number(lightCfg.body_font_style ?? 0) || 0,
+          darkFirst: Number(lightCfg.theme_mode ?? 0) === 2,
         }
       : null,
     preloadHtml,

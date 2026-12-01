@@ -137,7 +137,9 @@ CREATE TABLE bbs_forum (
   announcement_i18n TEXT NOT NULL DEFAULT '',
   seo_title_i18n TEXT NOT NULL DEFAULT '',
   seo_keywords_i18n TEXT NOT NULL DEFAULT '',
-  icon_show INTEGER NOT NULL DEFAULT 1
+  icon_show INTEGER NOT NULL DEFAULT 1,
+  name_color TEXT NOT NULL DEFAULT '',
+  show_locked INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE bbs_forum_access (
@@ -372,7 +374,8 @@ CREATE TABLE bbs_thread (
   tags TEXT NOT NULL DEFAULT '',
   image_urls TEXT NOT NULL DEFAULT '',
   summary TEXT NOT NULL DEFAULT '',
-  lang TEXT NOT NULL DEFAULT ''
+  lang TEXT NOT NULL DEFAULT '',
+  digest_until INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE bbs_thread_top (
@@ -416,7 +419,8 @@ CREATE TABLE bbs_user (
   ban_until INTEGER NOT NULL DEFAULT 0,
   ban_reason TEXT NOT NULL DEFAULT '',
   ban_at INTEGER NOT NULL DEFAULT 0,
-  ban_by INTEGER NOT NULL DEFAULT 0
+  ban_by INTEGER NOT NULL DEFAULT 0,
+  title TEXT NOT NULL DEFAULT ''
 );
 
 CREATE TABLE bbs_user_ban (

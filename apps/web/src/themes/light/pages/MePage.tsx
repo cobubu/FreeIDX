@@ -34,12 +34,13 @@ import { fileToPngDataUrlResize } from '../../../lib/image';
 import { md5Hex } from '@freeidx/shared';
 import { Avatar } from '../../../components/Avatar';
 import { Icon } from '../../../components/icons';
+import { DraftsPanel } from '../../../components/DraftsPanel';
 import { FollowUserList } from '../../../components/FollowUserList';
 import { Pagination } from '../../../components/Pagination';
 import { ThreadList } from '../../../components/ThreadList';
 import { UserReplyList } from '../../../components/UserReplyList';
 import { useCursorThreads } from '../../../hooks/useCursorThreads';
-import { Button, Card, CardTabs, IconInput, UserCountTile, UserInfoRow, UserSideItem, cx, inputCls } from '../../../components/ui';
+import { Button, Card, CardTabs, IconInput, TitleBadge, UserCountTile, UserInfoRow, UserSideItem, cx, inputCls } from '../../../components/ui';
 import { useAuth } from '../../../store/auth';
 import { useAuthModal } from '../../../store/authModal';
 import { useLight, userBgImage } from '../../../store/theme';
@@ -47,16 +48,17 @@ import { useT, useGroupName } from '../../../lib/i18n';
 import type { UserProfile } from './UserPage';
 
 type Tab = 'info' | 'password' | 'avatar' | 'background';
-type Section = 'profile' | 'threads' | 'replies' | 'favorites' | 'likes' | 'follow' | 'notices' | 'ranklist' | 'purchased' | 'credits' | 'points' | 'trade' | 'record' | 'vapply';
+type Section = 'profile' | 'threads' | 'replies' | 'drafts' | 'favorites' | 'likes' | 'follow' | 'notices' | 'ranklist' | 'purchased' | 'credits' | 'points' | 'trade' | 'record' | 'vapply';
 
 /** 预设头像清单（0..56 共 57 张，与后端白名单 /avatars/0..56.png 一致） */
 const AVATAR_PRESETS = Array.from({ length: 57 }, (_v, i) => `/avatars/${i}.png`);
 
 /** 移动端横向菜单按钮（<lg；财富管理合并积分/交易/记录） */
-const MOBILE_NAV: { to: string; key: 'profile_short' | 'post' | 'my_replies' | 'credits_label' | 'ranking_short' | 'favorites_short' | 'messages_short' | 'verify_short' | 'my_follow' | 'my_likes'; match: (s: Section) => boolean }[] = [
+const MOBILE_NAV: { to: string; key: 'profile_short' | 'post' | 'my_replies' | 'credits_label' | 'ranking_short' | 'favorites_short' | 'messages_short' | 'verify_short' | 'my_follow' | 'my_likes' | 'my_drafts'; match: (s: Section) => boolean }[] = [
   { to: '/me', key: 'profile_short', match: (s) => s === 'profile' },
   { to: '/me?s=threads', key: 'post', match: (s) => s === 'threads' },
   { to: '/me?s=replies', key: 'my_replies', match: (s) => s === 'replies' },
+  { to: '/me?s=drafts', key: 'my_drafts', match: (s) => s === 'drafts' },
   { to: '/me?s=credits', key: 'credits_label', match: (s) => s === 'credits' || s === 'points' || s === 'trade' || s === 'record' },
   { to: '/me?s=ranklist', key: 'ranking_short', match: (s) => s === 'ranklist' },
   { to: '/me?s=favorites', key: 'favorites_short', match: (s) => s === 'favorites' },
@@ -77,6 +79,8 @@ export function MePage() {
       ? 'threads'
       : s === 'replies'
         ? 'replies'
+        : s === 'drafts'
+        ? 'drafts'
         : s === 'favorites'
         ? 'favorites'
         : s === 'likes'
@@ -280,6 +284,7 @@ export function MePage() {
               {groupName && (
                 <span className="inline-flex rounded-full bg-info px-2 py-0.5 text-[12px] leading-none text-white">{groupName}</span>
               )}
+              <TitleBadge text={me.title} />
             </div>
           </div>
           {me.avatar_auto ? (
@@ -329,11 +334,13 @@ export function MePage() {
               {groupName && (
                 <span className="mt-2 inline-flex rounded-full bg-brand px-2 py-0.5 text-[12px] leading-none text-white">{groupName}</span>
               )}
+              <TitleBadge text={me.title} className="mt-1.5" />
             </div>
             <div className="border-t border-zh-line px-2 py-1.5">
               <UserSideItem to="/me" label={t('personal_profile')} active={section === 'profile'} icon="user" />
               <UserSideItem to="/me?s=threads" label={t('my_posts')} active={section === 'threads'} icon="edit" />
               <UserSideItem to="/me?s=replies" label={t('my_replies')} active={section === 'replies'} icon="message" />
+              <UserSideItem to="/me?s=drafts" label={t('my_drafts')} active={section === 'drafts'} icon="file" />
               {/* 已购 + 财富管理（插在“我的帖子”之后） */}
               <UserSideItem to="/me?s=purchased" label={t('purchased_label')} active={section === 'purchased'} icon="cart" />
               <UserSideItem
@@ -584,6 +591,11 @@ export function MePage() {
               )}
             </div>
           </section>
+        ) : section === 'drafts' ? (
+          <Card bodyClass="p-0 pb-4">
+            <div className="zh-card-header px-5 py-2.5 text-sm font-bold text-foreground">{t('my_drafts')}</div>
+            <DraftsPanel />
+          </Card>
         ) : section === 'follow' ? (
           <FollowSection active={section === 'follow'} />
         ) : section === 'ranklist' ? (

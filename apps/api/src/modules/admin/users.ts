@@ -165,9 +165,53 @@ export function adminUserRoutes(): Hono<ReadEnv> {
       const gid = Number(b.gid);
       if (!Number.isInteger(gid)) throw new AppError(Code.VALIDATION_ERROR, t('admin.groupInvalid'));
       if (gid !== Number(old.gid)) {
+        // 目标用户组必须存在：否则改出 gid 指向不存在组的用户（与建号同口径），该用户前台的权限面全空
+        const grp = await db.prepare<{ gid: number }>('SELECT gid FROM bbs_group WHERE gid = ?').bind(gid).first<{ gid: number }>();
+        if (!grp) throw new AppError(Code.NOT_FOUND, t('common.groupNotFound'));
+        /* 最后一名管理员保护：管理员把自己（或唯一同僚）降成普通组后，adminGuard 会按实时 gid 立刻
+           拒绝全部 /api/admin/*，后台自此永久锁死（只能改库恢复）。删除有 gid=1 保护，降级必须有同款闸门：
+           至少仍存在另一名 gid=1 用户才允许这次降级。 */
+        if (Number(old.gid) === GroupId.ADMIN && gid !== GroupId.ADMIN) {
+          const peers = await db
+            .prepare<{ c: number }>('SELECT COUNT(*) AS c FROM bbs_user WHERE gid = ? AND uid <> ?')
+            .bind(GroupId.ADMIN, uid)
+            .first<{ c: number }>();
+          if (Number(peers?.c ?? 0) === 0) {
+            throw new AppError(Code.NO_PERMISSION, t('admin.lastAdminProtected'));
+          }
+        }
         set.push('gid = ?');
         vals.push(gid);
       }
+    }
+    if ('title' in b) {
+      /* 称号（管理员唯一派发，无用户自助渠道）：支持多个，以 `|` 分隔存储——单值旧数据原样兼容，
+         前台 TitleBadge 按分隔符拆成多个徽章。归一规则：
+         ① 全角竖线/顿号/中英文逗号/分号统一当分隔符（后台行内编辑用逗号输入更顺手）；
+         ② 剥换行与控制字符（避免被当成第二行签名撑破用户卡）；
+         ③ 每条按 **Unicode 码点** 截断 12 字（String.slice 按 UTF-16 码元切会把 emoji 劈成孤立代理对，前台渲染成「�」）；
+         ④ 去重保序、最多 20 条、总长 ≤ 200 码点——这是「数量不限」的工程上限：
+            单个 TEXT 字段要随公开接口（用户卡/楼主卡）下发，无上限会让字段被撑到无界；
+         ⑤ 空串 = 清除全部称号。 */
+      const raw = String(b.title ?? '')
+        .replace(/[\u0000-\u001f\u007f]+/g, ' ')
+        .replace(/[｜|、，,;；]+/g, '|');
+      const parts = raw
+        .split('|')
+        .map((s) => [...s.replace(/\s+/g, ' ').trim()].slice(0, 12).join('').trim())
+        .filter(Boolean);
+      const uniq: string[] = [];
+      for (const p of parts) {
+        if (!uniq.includes(p)) uniq.push(p);
+        if (uniq.length >= 20) break;
+      }
+      let title = uniq.join('|');
+      if ([...title].length > 200) {
+        title = [...title].slice(0, 200).join('');
+        if (!title.endsWith('|')) title = title.replace(/\|[^|]*$/, '');
+      }
+      set.push('title = ?');
+      vals.push(title);
     }
     if ('ok' in b) {
       // 审核状态（收敛为三态，-2/删除走审核队列按钮）

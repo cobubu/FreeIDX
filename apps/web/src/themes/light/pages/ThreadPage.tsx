@@ -4,15 +4,18 @@ import { Link, useNavigate, useParams } from 'react-router';
 import { Code, PageSize, type FavoriterItem, type FrontKey, type HotPostsData, type PostItem, type ThreadDetail } from '@freeidx/shared';
 import { ApiError, apiGet, checkAudit, createReply, deletePost, fetchPostReplies, fetchQuickReplyMessage, fmtDate, getThreadPaylist, modThreads, payThread, recycleThread, toggleFavorite, toggleLike, togglePostLike, updatePost } from '../../../lib/api';
 import { apiErrorMessage } from '../../../lib/errors';
+import { clearComposeDraft, editScope, readComposeDraft, writeComposeDraft, type ComposeDraft } from '../../../lib/compose-draft';
 import { idParam, posInt } from '../../../lib/params';
 import { AttachRows } from '../../../components/AttachRows';
 import { Avatar } from '../../../components/Avatar';
-import type { ComposerSubmit, QuotedSummary } from '../../../components/Composer';
+import type { ComposerChange, ComposerSubmit, QuotedSummary } from '../../../components/Composer';
 import { LazyComposer, preloadComposer } from '../../../components/ComposerAsync';
 import { Icon } from '../../../components/icons';
 import { InsertCode, useInsertCodes } from '../../../components/InsertCode';
 import { Pagination } from '../../../components/Pagination';
 import { PmButton } from '../../../components/PmButton';
+import { PostBody } from '../../../components/PostBody';
+import { renderHideHtml } from '../../../lib/restricted-html';
 import { PostCard } from '../../../components/PostCard';
 import { RelatedThreads } from '../../../components/RelatedThreads';
 import { ThreadSkeleton } from '../../../components/ThreadSkeleton';
@@ -20,7 +23,7 @@ import { ThreadToc } from '../../../components/ThreadToc';
 import { VBadge } from '../../../components/VBadge';
 import { NotFoundPage } from './NotFoundPage';
 import { Turnstile, turnstileDisabled } from '../../../components/Turnstile';
-import { Alert, Breadcrumb, Button, Card, Modal, TagBadge, cx, inputCls } from '../../../components/ui';
+import { Alert, Breadcrumb, Button, Card, Modal, TagBadge, TitleBadge, cx, inputCls } from '../../../components/ui';
 import { useReadUnread } from '../../../hooks/useReadUnread';
 import { LG_UP, useMediaQuery } from '../../../hooks/useMediaQuery';
 import { useAuth } from '../../../store/auth';
@@ -52,15 +55,22 @@ function renderPayHtml(html: string, o: { contentBuy: number; type: number; purc
   if (o.contentBuy <= 0) return html.replace(/\[\/?ttPay\]/gi, '');
   const unit = o.type === 1 ? o.t('credits_experience') : o.type === 2 ? o.t('credits_gold') : o.t('credits_rmb');
   const price = o.type === 3 ? o.contentBuy / 100 : o.contentBuy;
+  /** 未购提示块：价格 + 「支付」按钮（事件委托在 PostBody 上，走 data-pay-btn） */
+  const payBlock = () =>
+    `<div class="alert alert-warning my-4 rounded-[5px] bg-[rgba(230,162,60,0.14)] px-4 py-2.5 text-sm leading-6 text-[#a4681a]" role="alert">${payIcon('gold')}${esc(o.sitename)} - ${o.t('pay')}<hr class="my-2 border-[rgba(230,162,60,0.25)]"/>${o.t('paid_content_hint_prefix')}<span class="font-bold">${price}${unit}</span>${o.t('paid_content_hint_suffix')}<button type="button" data-pay-btn class="float-right rounded-[4px] bg-[#e6a23c] px-3 py-1.5 text-white transition-colors hover:bg-[#d4941f]">${o.t('pay')}</button><div style="clear:both;"></div></div>`;
   let seen = false;
-  return html.replace(/\[ttPay\]([\s\S]*?)\[\/ttPay\]/gi, (_all, inner: string) => {
+  const out = html.replace(/\[ttPay\]([\s\S]*?)\[\/ttPay\]/gi, (_all, inner: string) => {
     if (o.purchased) {
       return `<div class="alert alert-success my-4 rounded-[5px] bg-[rgba(103,194,58,0.12)] px-4 py-2.5 text-sm leading-6 text-[#4d8b23]" role="alert">${payIcon('green')}${esc(o.sitename)} - ${o.t('paid_content_view')}<div class="float-right"><a href="/thread/${o.tid}/paylist" data-paylist>${o.t('view_buy_record')}</a></div><hr class="my-2 border-[rgba(103,194,58,0.25)]"/>${inner}</div>`;
     }
     if (seen) return '';
     seen = true;
-    return `<div class="alert alert-warning my-4 rounded-[5px] bg-[rgba(230,162,60,0.14)] px-4 py-2.5 text-sm leading-6 text-[#a4681a]" role="alert">${payIcon('gold')}${esc(o.sitename)} - ${o.t('pay')}<hr class="my-2 border-[rgba(230,162,60,0.25)]"/>${o.t('paid_content_hint_prefix')}<span class="font-bold">${price}${unit}</span>${o.t('paid_content_hint_suffix')}<button type="button" data-pay-btn class="float-right rounded-[4px] bg-[#e6a23c] px-3 py-1.5 text-white transition-colors hover:bg-[#d4941f]">${o.t('pay')}</button><div style="clear:both;"></div></div>`;
+    return payBlock();
   });
+  /* 收费帖正文没有 [ttPay] 段（只卖附件/整帖收费）：正文照常显示，但必须补一个购买入口，
+     否则附件被服务端 gate 拒绝、页面无按钮，买家永远解锁不了。 */
+  if (!seen && !o.purchased) return `${out}${payBlock()}`;
+  return out;
 }
 
 /** 购买记录金额文案：人民币分转元，其余按原值 + 币种单位 */
@@ -102,8 +112,9 @@ function getTitleCls(th: { digest: number; closed: number }): string {
   return 'text-lg font-medium leading-snug text-foreground';
 }
 
-/** 附件区（首帖）：列表组外壳 + 共用附件行（AttachRows：免费图片预览，其余走下载端点强校验） */
-function Attaches({ post }: { post: PostItem }) {
+/** 附件区（首帖）：列表组外壳 + 共用附件行（AttachRows：免费图片预览，其余走下载端点强校验）
+ *  locked=true（收费帖未购）时不渲染下载行，直接给购买入口——服务端 gate 会拒下载，暴露按钮只会误导。 */
+function Attaches({ post, locked, onPay }: { post: PostItem; locked?: boolean; onPay?: () => void }) {
   const t = useT();
   if (!post.attaches?.length) return null;
   return (
@@ -116,7 +127,20 @@ function Attaches({ post }: { post: PostItem }) {
         <span className="text-xs text-lt-grey">{t('attach_count', { count: post.attaches.length })}</span>
       </div>
       <div className="p-2">
-        <AttachRows attaches={post.attaches} />
+        {locked ? (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-[4px] bg-[rgba(230,162,60,0.14)] px-3 py-2 text-sm text-[#a4681a]">
+            <span>{t('attach_buy_required')}</span>
+            <button
+              type="button"
+              className="rounded-[4px] bg-[#e6a23c] px-3 py-1.5 text-white transition-colors hover:bg-[#d4941f]"
+              onClick={onPay}
+            >
+              {t('pay')}
+            </button>
+          </div>
+        ) : (
+          <AttachRows attaches={post.attaches} />
+        )}
       </div>
     </div>
   );
@@ -289,6 +313,15 @@ export function ThreadPage() {
   const onLikePost = light.postLike && me ? (p: PostItem) => postLike.mutate(p) : undefined;
   /* 首帖编辑的收费设置（allowsell 组才出现，初值取主题现值） */
   const canSell = me ? grouplist.find((g) => g.gid === me.gid)?.allowsell === 1 : false;
+  /* 首帖编辑的标签（与发帖页同一套 light 标签定义，多选 ≤4） */
+  const [opTags, setOpTags] = useState<string[]>([]);
+  /* 编辑态草稿（本机暂存，键 edit:{pid}）：改动随时落 localStorage，误关页面后可恢复 */
+  const [editChange, setEditChange] = useState<ComposerChange | null>(null);
+  const [pendingEditDraft, setPendingEditDraft] = useState<ComposeDraft | null>(null);
+  const [editDraftAt, setEditDraftAt] = useState(0);
+  /** 恢复草稿时的正文初值（null = 用原帖内容） */
+  const [editRestoredHtml, setEditRestoredHtml] = useState<string | null>(null);
+  const [editRestoredMd, setEditRestoredMd] = useState<string | null>(null);
   const [opSellOn, setOpSellOn] = useState(false);
   const [opSellNum, setOpSellNum] = useState('');
   const [opSellType, setOpSellType] = useState(1);
@@ -428,11 +461,19 @@ export function ThreadPage() {
 
   const d = q.data;
   const th = d?.thread;
-  /* 标签页标题：主题加载后覆盖 Layout 基线为「主题标题 - 站点名」 */
+  /* 标签页标题：主题加载后覆盖 Layout 基线为「主题标题 - 站点名」。
+     setting 未到时不写（壳页 SSR 的标题比内置品牌 "FreeIDX" 正确），避免刷新闪一下品牌名 */
   useEffect(() => {
-    if (th?.subject) document.title = `${th.subject} - ${setting?.sitename || 'FreeIDX'}`;
+    if (th?.subject && setting?.sitename) document.title = `${th.subject} - ${setting.sitename}`;
   }, [th?.subject, setting?.sitename]);
   const perms = d?.perms;
+  /* 精华有效期提示文案：跟随后台设置（缺省 30/15/7），避免弹窗写死天数与站点实际规则不一致 */
+  const siteSetting = useAuth((st) => st.setting);
+  const digestDays: [number, number, number] = [
+    Number(siteSetting?.digestDays1 ?? 30),
+    Number(siteSetting?.digestDays2 ?? 15),
+    Number(siteSetting?.digestDays3 ?? 7),
+  ];
   /* 帖子内「热门回复」卡：仅第 1 页、功能开启且**帖子详情已到位**时拉取（性能项）。
    * 原实现只要进页面就发，实测比 /api/threads/:tid 还早，白占首屏带宽与一个 D1 往返；
    * 该卡片本身在正文下方，晚一拍出现不影响首屏。 */
@@ -471,8 +512,9 @@ export function ThreadPage() {
   const reply = useMutation({
     mutationFn: (vars: ComposerSubmit & { quotepid: number }) =>
       createReply(tid, {
-        message: vars.html,
-        doctype: 0,
+        // Markdown 模式把源码交给服务端（doctype=2 时由其转 HTML）；富文本仍是净化后的 HTML
+        message: vars.doctype === 2 ? vars.markdown : vars.html,
+        doctype: vars.doctype,
         quotepid: vars.quotepid > 0 ? vars.quotepid : undefined,
         attachAids: vars.attachAids,
         turnstileToken: vars.turnstileToken,
@@ -481,16 +523,16 @@ export function ThreadPage() {
       await qc.cancelQueries({ queryKey });
       const prev = qc.getQueryData<ThreadDetail>(queryKey);
       if (prev && me) {
-        const temp: PostItem = {
+        const temp = {
           pid: -Date.now(),
           tid,
           uid: me.uid,
           username: me.username,
           avatar: me.avatar,
           isfirst: 0,
-          doctype: 0,
+          doctype: (vars.doctype === 2 ? 2 : 0) as PostItem['doctype'],
           quotepid: vars.quotepid,
-          message: vars.html,
+          message: vars.doctype === 2 ? vars.markdown : vars.html,
           // 乐观项不写未净化 HTML：服务端写时定稿 sanitize，直接用编辑器原文注入 DOM 会绕过净化。
           // 提交后 onSettled 以服务端真值刷新。
           messageFmt: '',
@@ -504,7 +546,7 @@ export function ThreadPage() {
           likes: 0,
           liked: false,
           quoted: quoted ? { pid: quoted.pid, username: quoted.username, messageSnippet: quoted.snippet } : undefined,
-        };
+        } satisfies PostItem;
         qc.setQueryData<ThreadDetail>(queryKey, { ...prev, posts: { ...prev.posts, list: [...prev.posts.list, temp] } });
       }
       return { prev };
@@ -526,21 +568,31 @@ export function ThreadPage() {
   });
 
   const edit = useMutation({
-    mutationFn: (vars: { pid: number; change: { html: string; attachAids: number[]; subject?: string }; contentBuy?: number; contentBuyType?: number }) =>
+    mutationFn: (vars: { pid: number; change: ComposerChange & { subject?: string }; contentBuy?: number; contentBuyType?: number; tags?: string[] }) =>
       updatePost(vars.pid, {
-        message: vars.change.html,
-        doctype: 0,
+        message: vars.change.doctype === 2 ? vars.change.markdown : vars.change.html,
+        doctype: vars.change.doctype,
         attachAids: vars.change.attachAids,
         // 首帖编辑可改标题（服务端仅 isfirst 生效）；楼层编辑不带该字段
         ...(vars.change.subject !== undefined ? { subject: vars.change.subject } : {}),
         // 首帖编辑携带收费设置（否/空数 → content_buy=0）
         ...(vars.contentBuy !== undefined ? { contentBuy: vars.contentBuy, contentBuyType: vars.contentBuyType } : {}),
+        // 首帖编辑携带标签（空数组 = 清空；服务端仅 isfirst 生效）
+        ...(vars.tags !== undefined ? { tags: vars.tags } : {}),
       }),
     onMutate: async (vars) => {
       await qc.cancelQueries({ queryKey });
       // 只更新纯文本 message；messageFmt 保留服务端已净化的旧值，避免乐观阶段把未净化 HTML 直接渲染
       const prev = mutateList((list) =>
-        list.map((p) => (p.pid === vars.pid ? { ...p, message: vars.change.html } : p)),
+        list.map((p) =>
+          p.pid === vars.pid
+            ? {
+                ...p,
+                message: vars.change.doctype === 2 ? vars.change.markdown : vars.change.html,
+                doctype: (vars.change.doctype === 2 ? 2 : 0) as PostItem['doctype'],
+              }
+            : p,
+        ),
       );
       return { prev };
     },
@@ -607,7 +659,14 @@ export function ThreadPage() {
     }
     const html = `<p>${text.split(/\n+/).map(esc).join('</p><p>')}</p>`;
     try {
-      await reply.mutateAsync({ html, attachAids: [], turnstileToken: quickTs, quotepid: quoted?.pid ?? 0 });
+      await reply.mutateAsync({
+        html,
+        markdown: '',
+        doctype: 0,
+        attachAids: [],
+        turnstileToken: quickTs,
+        quotepid: quoted?.pid ?? 0,
+      });
       setQuick('');
     } catch (e) {
       setQuickErr(e instanceof Error ? e.message : t('submit_failed'));
@@ -640,16 +699,90 @@ export function ThreadPage() {
     }
   };
 
+  /** 编辑冲突检查：拉一次最新详情，若首帖正文在本次编辑期间被改过则提示（避免静默覆盖他人修改）。
+      网络异常不阻断保存（宁可保存成功，也不因一次查询失败卡住用户）。 */
+  const confirmIfChanged = async (): Promise<boolean> => {
+    try {
+      const fresh = await qc.fetchQuery({
+        queryKey,
+        queryFn: ({ signal }) => apiGet<ThreadDetail>(`/api/threads/${tid}?page=1`, { signal }),
+        staleTime: 0,
+      });
+      const first = fresh.posts.list.find((p) => p.isfirst > 0);
+      if (first && op && first.message !== op.message) {
+        return window.confirm(t('edit_conflict_confirm'));
+      }
+    } catch {
+      /* 忽略：不能因为比对失败就阻止用户保存 */
+    }
+    return true;
+  };
+
   /** 进入首帖编辑：收费设置初值取主题现值 */
   const startOpEdit = () => {
     if (!th) return;
     setOpSubject(th.subject ?? '');
+    setOpTags(
+      String(th.tags ?? '')
+        .split(',')
+        .map((x) => x.trim())
+        .filter(Boolean),
+    );
     setOpSellOn(th.contentBuy > 0);
     setOpSellNum(th.contentBuy > 0 ? String(th.contentBuy) : '');
     setOpSellType(th.contentBuyType > 0 ? th.contentBuyType : 1);
     setOpErr('');
+    const firstMsg = op?.message ?? '';
+    const firstDoctype = op?.doctype ?? 0;
+    setEditChange({
+      html: firstDoctype === 2 ? '' : firstMsg,
+      markdown: firstDoctype === 2 ? firstMsg : '',
+      doctype: firstDoctype,
+      attachAids: [],
+    });
+    setEditRestoredHtml(null);
+    setEditRestoredMd(null);
+    setEditDraftAt(0);
+    // 该帖上次的编辑草稿：有就先问「恢复 / 丢弃」
+    const d = me ? readComposeDraft(me.uid, editScope(th.tid)) : null;
+    const hasBody = !!d && (d.subject.trim() || d.markdown.trim() || d.html.trim());
+    setPendingEditDraft(hasBody ? d : null);
     setOpEditing(true);
   };
+
+  /* 编辑草稿自动保存：标题/正文/标签任一变化 → 800ms 后写 localStorage（键 edit:{tid}）。
+     与发帖页同策略：空内容且未决定恢复时不动存储，避免把待恢复的稿删掉。 */
+  useEffect(() => {
+    if (!opEditing || !me || !th || !editChange) return;
+    const scope = editScope(th.tid);
+    const plain = editChange.markdown.replace(/<[^>]*>/g, '').trim() || editChange.html.replace(/<[^>]*>/g, '').trim();
+    const empty = !opSubject.trim() && !plain;
+    const timer = window.setTimeout(() => {
+      if (empty) {
+        if (pendingEditDraft) return;
+        clearComposeDraft(me.uid, scope);
+        setEditDraftAt(0);
+        return;
+      }
+      if (pendingEditDraft) setPendingEditDraft(null);
+      setEditDraftAt(
+        writeComposeDraft(me.uid, scope, {
+          subject: opSubject,
+          html: editChange.html,
+          markdown: editChange.markdown,
+          doctype: editChange.doctype,
+          lang: '',
+          tags: opTags,
+          fid: th.fid,
+          sellOn: false,
+          sellNum: '',
+          sellType: 1,
+          attachAids: editChange.attachAids,
+        }),
+      );
+    }, 800);
+    return () => window.clearTimeout(timer);
+  }, [opEditing, me, th, editChange, opSubject, opTags, pendingEditDraft]);
 
   /** 购买付费主题（确认后 POST thread-cPay；NOT_LOGIN 转登录、积分不足转积分面板） */
   const doPay = async () => {
@@ -669,6 +802,13 @@ export function ThreadPage() {
         return;
       }
       if (e instanceof ApiError && e.code === Code.FORM_INSUFFICIENT_CREDITS) {
+        /* 余额不足：服务端已回传「当前余额 / 本贴价格 / 差额」并把获得的渠道写进文案，
+           直接在购买弹层内讲清楚，不再关弹层弹二次 confirm（签到入口也不该强塞）。 */
+        const extra = e.extra as { balance?: unknown };
+        if (extra.balance !== undefined) {
+          setPayErr(e.message);
+          return;
+        }
         setPayOpen(false);
         if (window.confirm(`${e.message}\n\n${t('go_credits_confirm')}`)) navigate('/me?s=credits');
         return;
@@ -691,6 +831,17 @@ export function ThreadPage() {
     composerRef.current?.querySelector('textarea')?.focus();
   };
   const op = d && page === 1 ? d.posts.list.find((p) => p.isfirst > 0) : undefined;
+
+  /** 从「我的草稿」点「继续写」带 ?edit=1 进来：首帖详情就绪后自动进入编辑态（草稿恢复提示照常弹出） */
+  const autoEditRef = useRef(false);
+  useEffect(() => {
+    if (autoEditRef.current || opEditing || !th || !op?.allowupdate) return;
+    if (new URLSearchParams(window.location.search).get('edit') !== '1') return;
+    autoEditRef.current = true;
+    startOpEdit();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [th, op, opEditing]);
+
   // 下一楼层 = 回帖数（不含楼主） + 2
   const nextFloor = (th?.posts ?? 0) + 2;
   /* 标签样式定义表（light 扩展 idx_tag：名称 → badge 样式） */
@@ -975,6 +1126,47 @@ export function ThreadPage() {
               {op ? (
                 opEditing ? (
                   <div>
+                    {/* 发现上次未提交的编辑草稿：恢复 / 丢弃由用户决定 */}
+                    {pendingEditDraft && (
+                      <div className="mb-2 flex flex-wrap items-center gap-2 rounded-[4px] border border-[#e6c483] bg-[rgba(230,180,80,0.1)] px-3 py-2 text-sm dark:border-[#8a6a25] dark:bg-[rgba(240,198,116,0.1)]">
+                        <Icon name="clock" className="size-4 text-[#a97516] dark:text-[#f0c674]" />
+                        <span className="text-ink-soft">{t('draft_found')}</span>
+                        <span className="text-xs text-lt-grey">{fmtDate(pendingEditDraft.savedAt / 1000)}</span>
+                        <span className="ml-auto flex items-center gap-2">
+                          <Button
+                            type="button"
+                            size="sm"
+                            onClick={() => {
+                              setOpSubject(pendingEditDraft.subject);
+                              setOpTags(pendingEditDraft.tags);
+                              setEditRestoredHtml(pendingEditDraft.html);
+                              setEditRestoredMd(pendingEditDraft.markdown);
+                              setEditChange({
+                                html: pendingEditDraft.html,
+                                markdown: pendingEditDraft.markdown,
+                                doctype: pendingEditDraft.doctype,
+                                attachAids: pendingEditDraft.attachAids ?? [],
+                              });
+                              setPendingEditDraft(null);
+                            }}
+                          >
+                            {t('draft_restore')}
+                          </Button>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="secondary"
+                            onClick={() => {
+                              if (me && th) clearComposeDraft(me.uid, editScope(th.tid));
+                              setPendingEditDraft(null);
+                              setEditDraftAt(0);
+                            }}
+                          >
+                            {t('draft_discard')}
+                          </Button>
+                        </span>
+                      </div>
+                    )}
                     {/* 首帖编辑可改标题（与发帖页口径一致：128 上限、非空校验） */}
                     <input
                       className={cx(inputCls, 'mb-2 w-full')}
@@ -984,24 +1176,68 @@ export function ThreadPage() {
                       onChange={(e) => setOpSubject(e.target.value)}
                     />
                     <LazyComposer
-                      initialHtml={op.message ?? ''}
+                      initialHtml={editRestoredHtml ?? (op.doctype === 2 ? '' : (op.message ?? ''))}
+                      initialMarkdown={editRestoredMd ?? (op.doctype === 2 ? (op.message ?? '') : '')}
+                      initialDoctype={op.doctype}
+                      onChange={(c) => setEditChange(c)}
+                      initialAttach={op.attaches?.map((a) => ({ aid: a.aid, name: a.orgfilename, isImage: a.isimage > 0 }))}
                       submitLabel={t('save')}
                       busy={edit.isPending}
                       allowSell={canSell && opSellOn}
-                      onSubmit={(c) => {
+                      onSubmit={async (c) => {
                         const subject = opSubject.trim();
                         if (!subject) throw new Error(t('please_input_subject'));
+                        if (!(await confirmIfChanged())) return undefined;
                         return edit
                           .mutateAsync({
                             pid: op.pid,
-                            change: { html: c.html, attachAids: c.attachAids, subject },
+                            change: { html: c.html, markdown: c.markdown, doctype: c.doctype, attachAids: c.attachAids, subject },
                             // 收费设置（非 allowsell 组不带此二参，服务端忽略）
                             ...(canSell ? { contentBuy: opSellOn ? Number(opSellNum || 0) : 0, contentBuyType: opSellType } : {}),
+                            tags: opTags,
                           })
-                          .then(() => setOpEditing(false));
+                          .then(() => {
+                            if (me && op) clearComposeDraft(me.uid, editScope(op.tid ?? th?.tid ?? 0));
+                            setPendingEditDraft(null);
+                            setEditDraftAt(0);
+                            setOpEditing(false);
+                          });
                       }}
                       onCancel={() => setOpEditing(false)}
                     />
+                    {editDraftAt > 0 && <p className="mt-1 text-xs text-lt-grey">{t('draft_autosaved')}</p>}
+                    {/* 标签选择（与发帖页同一套定义：多选 ≤4，提交即整体覆盖；编辑统一在首帖上） */}
+                    {light.tags.length > 0 && (
+                      <div className="mt-3 border-t border-zh-line pt-3">
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                          <span className="text-sm font-medium text-card-header-ink">{t('tag_label')}</span>
+                          <span className="text-xs text-lt-grey">{t('tags_max_hint', { count: 4 })}</span>
+                        </div>
+                        <div className="mt-2 flex flex-wrap gap-1.5">
+                          {light.tags.map((tg) => {
+                            const on = opTags.includes(tg.name);
+                            if (on) {
+                              return (
+                                <button key={tg.name} type="button" className="cursor-pointer" onClick={() => setOpTags((prev) => prev.filter((x) => x !== tg.name))}>
+                                  <TagBadge name={tg.name} style={tg.style} />
+                                </button>
+                              );
+                            }
+                            return (
+                              <button
+                                key={tg.name}
+                                type="button"
+                                className="inline-flex shrink-0 cursor-pointer items-center rounded-full border border-zh-line bg-lt-soft px-2.5 py-[3px] text-xs leading-none text-ink-soft transition-colors hover:bg-zh-row-hover"
+                                onClick={() => setOpTags((prev) => (prev.includes(tg.name) || prev.length >= 4 ? prev : [...prev, tg.name]))}
+                              >
+                                {tg.name}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+
                     {/* 收费设置（首帖 + allowsell 组；「购买 :」+ 是/否，选「是」现数字与币种） */}
                     {canSell && (
                       <div className="mt-3 flex flex-wrap items-center gap-3 text-sm">
@@ -1045,7 +1281,7 @@ export function ThreadPage() {
                   </div>
                 ) : (
                   <>
-                    <article
+                    <PostBody
                       id="thread-first-post"
                       className="post-body break-words text-sm leading-[1.7]"
                       onClick={(e) => {
@@ -1061,10 +1297,16 @@ export function ThreadPage() {
                           e.preventDefault();
                           setPaylistPage(1);
                           setPaylistOpen(true);
+                          return;
+                        }
+                        /* 回复可见锁定块的「去回复」按钮：滚到回帖框并聚焦 */
+                        if (target.closest('[data-focus-reply]')) {
+                          e.preventDefault();
+                          focusReply();
                         }
                       }}
-                      dangerouslySetInnerHTML={{
-                        __html: renderPayHtml(op.messageFmt, {
+                      html={renderHideHtml(
+                        renderPayHtml(op.messageFmt, {
                           contentBuy: th.contentBuy,
                           type: th.contentBuyType,
                           purchased: d.purchased,
@@ -1072,7 +1314,8 @@ export function ThreadPage() {
                           sitename: setting?.sitename || 'FreeIDX',
                           t,
                         }),
-                      }}
+                        { visible: d?.hiddenVisible ?? true, title: t('hide_locked_title'), btn: t('hide_locked_btn') },
+                      )}
                     />
                     {/* 标签行（idx_tag：样式取自 light 扩展定义表，可跳标签筛选） */}
                     {th.tags && (
@@ -1086,7 +1329,11 @@ export function ThreadPage() {
                           ))}
                       </div>
                     )}
-                    <Attaches post={op} />
+                    <Attaches
+                      post={op}
+                      locked={Number(th.contentBuy ?? 0) > 0 && !(d?.purchased ?? true)}
+                      onPay={() => setPayOpen(true)}
+                    />
                   </>
                 )
               ) : (
@@ -1236,7 +1483,15 @@ export function ThreadPage() {
             >
               <ul className="m-0 list-none">
                 {hotPosts.data.list.map((p) => (
-                  <PostCard key={`hot-${p.pid}`} post={p} floor={0} onLike={onLikePost} likeBusy={postLike.isPending} onQuickAt={light.threadQuickAt && !advanced ? onQuickAt : undefined} />
+                  <PostCard
+                    key={`hot-${p.pid}`}
+                    post={p}
+                    floor={0}
+                    hiddenVisible={d?.hiddenVisible ?? true}
+                    onLike={onLikePost}
+                    likeBusy={postLike.isPending}
+                    onQuickAt={light.threadQuickAt && !advanced ? onQuickAt : undefined}
+                  />
                 ))}
               </ul>
             </Card>
@@ -1264,6 +1519,7 @@ export function ThreadPage() {
                         key={p.pid}
                         post={p}
                         floor={(d.posts.page - 1) * PageSize.POST_PAGE + i + 1}
+                        hiddenVisible={d?.hiddenVisible ?? true}
                         canReply={perms?.allowpost}
                         seeCheck={perms?.seeCheck}
                         onReply={onReplyClick}
@@ -1316,6 +1572,7 @@ export function ThreadPage() {
                           {gn(au.gid, au.groupName)}
                         </span>
                       )}
+                      <TitleBadge text={au?.title} />
                     </div>
                     {/* A6 在线态（bbs_session 15min 窗口，服务端下发） */}
                     {au?.online && (
@@ -1425,32 +1682,53 @@ export function ThreadPage() {
                 ))}
             </select>
           ) : (
-            <div className="space-y-2.5">
+            /* 选项做成整块可点的卡片（而不是小圆点），版块置顶 / 全站置顶各带一句说明：
+               原来「一级 / 二级」的叫法看不出区别，也容易被当成没有可选级别 */
+            <div className="grid gap-2">
               {(modDlg === 'top'
                 ? ([
-                    [0, t('untop_label')],
-                    [1, t('top_level_1')],
-                    [2, t('top_level_2')],
-                    [3, t('top_level_3')],
+                    [0, t('untop_label'), ''],
+                    [1, t('top_level_1'), t('top_hint_forum')],
+                    [2, t('top_level_2'), t('top_hint_forum_strong')],
+                    [3, t('top_level_3'), t('top_hint_site')],
                   ] as const)
                 : ([
-                    [0, t('unfeature')],
-                    [1, t('digest_level_1')],
-                    [2, t('digest_level_2')],
-                    [3, t('digest_level_3')],
+                    [0, t('unfeature'), ''],
+                    [1, t('digest_level_1'), t('digest_days_hint', { days: digestDays[0] })],
+                    [2, t('digest_level_2'), t('digest_days_hint', { days: digestDays[1] })],
+                    [3, t('digest_level_3'), t('digest_days_hint', { days: digestDays[2] })],
                   ] as const)
-              ).map(([v, label]) => (
-                <label key={v} className="flex cursor-pointer items-center gap-2 text-sm">
-                  <input
-                    type="radio"
-                    name="mod-level"
-                    className="accent-brand"
-                    checked={modVal === v}
-                    onChange={() => setModVal(v)}
-                  />
-                  {label}
-                </label>
-              ))}
+              ).map(([v, label, hint]) => {
+                /* 全站置顶（top=3）仅管理组（ADMIN / SUPER_MOD）可设：服务端会静默忽略，
+                   前端提前禁用并说明，避免版主点了没反应 */
+                const needGlobal = modDlg === 'top' && v === 3;
+                const noGlobal = needGlobal && me?.gid !== 1 && me?.gid !== 2;
+                const on = modVal === v;
+                return (
+                  <button
+                    key={v}
+                    type="button"
+                    disabled={noGlobal}
+                    aria-pressed={on}
+                    onClick={() => setModVal(v)}
+                    className={cx(
+                      'flex w-full items-start justify-between gap-2 rounded-[4px] border px-3 py-2 text-left transition-colors',
+                      on ? 'border-brand bg-[rgba(41,151,247,0.08)]' : 'border-zh-line hover:bg-zh-row-hover',
+                      noGlobal ? 'cursor-not-allowed opacity-50' : 'cursor-pointer',
+                    )}
+                  >
+                    <span className="min-w-0">
+                      <span className={cx('block text-sm', on ? 'font-medium text-brand' : 'text-foreground')}>{label}</span>
+                      {(hint || noGlobal) && (
+                        <span className="mt-0.5 block text-xs text-lt-grey">
+                          {noGlobal ? t('top_global_admin_only') : hint}
+                        </span>
+                      )}
+                    </span>
+                    {on && <Icon name="check" className="mt-0.5 size-4 shrink-0 text-brand" />}
+                  </button>
+                );
+              })}
             </div>
           )}
           {modErr && <p className="mt-3 text-xs text-destructive">{modErr}</p>}
@@ -1485,6 +1763,12 @@ export function ThreadPage() {
               {th.contentBuyType === 3 ? th.contentBuy / 100 : th.contentBuy}
             </div>
           </div>
+          {/* 校验阶段先给结论：当前余额 vs 本贴价格，不足时红字——点「确认」前就知道差多少 */}
+          {me && th.contentBuyType === 1 && th.contentBuy > 0 && (
+            <p className={cx('mt-2 text-center text-xs', (me.credits ?? 0) >= th.contentBuy ? 'text-lt-grey' : 'text-destructive')}>
+              {t('pay_balance_line', { balance: me.credits ?? 0, price: th.contentBuy })}
+            </p>
+          )}
           {payErr && <p className="mt-3 text-center text-xs text-destructive">{payErr}</p>}
         </Modal>
       )}
@@ -1613,7 +1897,14 @@ export function ThreadPage() {
                       {fmtDate(replyHead.createDate)} · {t('landlord_label')}
                     </span>
                   </div>
-                  <div className="post-body mt-1 break-words text-sm leading-[1.7]" dangerouslySetInnerHTML={{ __html: replyHead.messageFmt }} />
+                  <PostBody
+                    className="post-body mt-1 break-words text-sm leading-[1.7]"
+                    html={renderHideHtml(replyHead.messageFmt, {
+                      visible: d?.hiddenVisible ?? true,
+                      title: t('hide_locked_title'),
+                      btn: t('hide_locked_btn'),
+                    })}
+                  />
                 </div>
               </div>
               {replyItems.length ? (
@@ -1642,7 +1933,14 @@ export function ThreadPage() {
                           </span>
                           <span className="shrink-0">{fmtDate(x.createDate)}</span>
                         </div>
-                        <div className="post-body mt-1 break-words text-sm leading-[1.7]" dangerouslySetInnerHTML={{ __html: x.messageFmt }} />
+                        <PostBody
+                          className="post-body mt-1 break-words text-sm leading-[1.7]"
+                          html={renderHideHtml(x.messageFmt, {
+                            visible: d?.hiddenVisible ?? true,
+                            title: t('hide_locked_title'),
+                            btn: t('hide_locked_btn'),
+                          })}
+                        />
                       </div>
                     </li>
                   ))}

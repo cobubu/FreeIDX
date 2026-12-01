@@ -29,9 +29,10 @@ import {
 import type { ForumRow } from '../../core/loaders';
 import { loadForumlist, loadGrouplist, loadSetting } from '../../core/loaders';
 import { canSeeUnapproved, hasSeeCheck } from '../../core/check';
+import { hasPayBlock } from '../../modules/thread/paid';
 import { cursorCond } from '../../core/db/paginate';
 import { POST_PAGE_COLS, THREAD_DETAIL_COLS, THREAD_LIST_COLS, USER_PUBLIC_COLS } from '../../core/db/columns';
-import { loadRuntime, redactPaidBlocks } from '../../modules/shared';
+import { loadRuntime, redactHideBlocks, redactPaidBlocks, redactPaidPlain } from '../../modules/shared';
 import { L } from '../../core/i18n';
 
 /** 工具业务错误：server 层统一转成 MCP `isError`（让模型自行纠正参数），不占用 JSON-RPC 错误码 */
@@ -148,7 +149,11 @@ function threadBrief(t: ThreadRow): Record<string, unknown> {
     lastReplyAt: unix(Number(t.last_date)),
     lastReplyBy: String(t.lastusername ?? ''),
     ...(t.tags ? { tags: String(t.tags) } : {}),
-    ...(t.summary ? { summary: clip(String(t.summary), 200) } : {}),
+    // 摘要列同样是付费墙的一部分：存量行可能带着 [ttPay] 段落，交给模型前再脱一次敏
+    ...((() => {
+      const summary = redactPaidPlain(String(t.summary ?? ''));
+      return summary ? { summary: clip(summary, 200) } : {};
+    })()),
     ...(Number(t.content_buy) > 0 ? { paid: true } : {}),
   };
 }
@@ -229,7 +234,7 @@ async function threadList(args: Record<string, unknown>, ctx: McpCallCtx): Promi
 /** 付费可见性（与 GET /api/threads/:tid 同口径）：作者本人或已购者才拿得到付费段正文 */
 async function isPurchased(db: D1b, tid: number, uid: number, authorUid: number, contentBuy: number, firstFmt: string): Promise<boolean> {
   if (Number(contentBuy) <= 0) return true;
-  if (!/\[ttPay\][\s\S]*?\[\/ttPay\]/i.test(firstFmt)) return true;
+  if (!hasPayBlock(firstFmt)) return true;
   if (uid > 0 && uid === authorUid) return true;
   if (uid <= 0) return false;
   const paid = await db
@@ -304,7 +309,11 @@ async function threadGet(args: Record<string, unknown>, ctx: McpCallCtx): Promis
     .all();
   const attachments = attachmentsOf(attachR.results);
 
-  const body = first ? (purchased ? (first.message_fmt ?? '') : redactPaidBlocks(first.message_fmt ?? '', true)) : '';
+  const body = first
+    ? purchased
+      ? redactHideBlocks(first.message_fmt ?? '')
+      : redactHideBlocks(redactPaidBlocks(first.message_fmt ?? '', true))
+    : '';
   return {
     text: JSON.stringify(
       {

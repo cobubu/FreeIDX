@@ -14,8 +14,9 @@
 import { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
-import { CONTENT_LANGS, CONTENT_LANG_NATIVE_NAMES, FORUM_LANG_UNRESTRICTED, type ContentLang } from '@freeidx/shared';
+import { CONTENT_LANGS, CONTENT_LANG_NATIVE_NAMES, FORUM_LANG_UNRESTRICTED, normForumColor, type ContentLang } from '@freeidx/shared';
 import { createForum, getForums, updateForum, uploadForumIcon, deleteForumIcon } from '../api';
+import { buildForumIconDataUrl } from '../logo-payload';
 import type { AccessInput, ForumInput, GroupFullRow } from '../types';
 import { NameI18nModal } from '../NameI18nModal';
 import { useAdminT } from '../t';
@@ -49,6 +50,7 @@ const PERM_KEYS = [
 
 const EMPTY: ForumInput = {
   name: '',
+  name_color: '',
   rank: 0,
   brief: '',
   announcement: '',
@@ -111,6 +113,7 @@ export function ForumEditPage() {
     if (!row) return;
     setForm({
       name: row.name,
+      name_color: row.name_color ?? '',
       rank: row.rank,
       brief: row.brief,
       announcement: row.announcement,
@@ -153,13 +156,8 @@ export function ForumEditPage() {
       return;
     }
     try {
-      const data = await new Promise<string>((resolve, reject) => {
-        const fr = new FileReader();
-        fr.onload = () => resolve(String(fr.result));
-        fr.onerror = () => reject(new Error(t('forum_icon_read_err', '图片读取失败')));
-        fr.readAsDataURL(file);
-      });
-      const d = await uploadForumIcon(routeFid, data);
+      /* 上传前缩到 96px：前台只按 17px 显示，原图直传等于给每个版块背一张 1100px 大图 */
+      const d = await uploadForumIcon(routeFid, await buildForumIconDataUrl(file));
       setIconUrl(d.icon_url);
       setIconNotice('');
     } catch (e) {
@@ -239,6 +237,26 @@ export function ForumEditPage() {
         </h4>
         <Field label={t('forum_name', '名称')} htmlFor="f-name">
           <Input id="f-name" value={form.name ?? ''} onChange={(e) => set('name', e.target.value)} />
+        </Field>
+        {/* 版块名颜色（0038）：只改名称文字色（版块栏 / 版块页标题 / 列表版块标签），留空 = 主题默认色 */}
+        <Field
+          label={t('forum_name_color', '名称颜色')}
+          hint={t('forum_name_color_hint', '只改版块名的展示颜色（版块栏 / 版块页标题 / 列表版块标签）；留空 = 主题默认色')}
+          controlClass="sm:w-4/12"
+        >
+          <div className="flex items-center gap-2">
+            <input
+              type="color"
+              className="h-8 w-12 cursor-pointer rounded border border-line bg-card p-0"
+              value={normForumColor(form.name_color) || '#2997f7'}
+              aria-label={t('forum_name_color', '名称颜色')}
+              onChange={(e) => set('name_color', e.target.value)}
+            />
+            <span className="text-xs text-muted-2">{normForumColor(form.name_color) || t('forum_name_color_clear', '主题默认色')}</span>
+            <Button type="button" variant="default" onClick={() => set('name_color', '')}>
+              {t('forum_name_color_clear', '清除颜色')}
+            </Button>
+          </div>
         </Field>
         {/* 版块名多语言（0027）：逐语言填写名称，前台按站点当前语言取词（未填写的回退「名称」） */}
         <Field

@@ -11,8 +11,8 @@
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { app } from '../src/index';
-import { l0Clear } from '../src/core/cache';
-import { API_TTL } from '../src/core/cache/edge';
+import { API_TTL, bumpListEpoch } from '../src/core/cache/edge';
+import { Cache, l0Clear } from '../src/core/cache';
 import { fakeAssets, fakeCaches, fakeD1Sql, fakeKv, fakeR2, type SqlRule } from './helpers/fake-d1';
 
 const SETTING = JSON.stringify({
@@ -64,6 +64,37 @@ function rules(): SqlRule[] {
 
 function envFor() {
   const fake = fakeD1Sql(rules());
+  return {
+    env: {
+      DB: fake.db,
+      CACHE: fakeKv(),
+      FILES: fakeR2(),
+      ASSETS: fakeAssets(),
+      SITE_URL: 'http://localhost',
+    },
+    calls: fake.calls,
+  };
+}
+
+/** 换掉扩展配置 ext:light:config（正文字体档位来自这里，不是 setting） */
+function envWithLightFont(style: number) {
+  return envWithLightCfg({ body_font_style: style });
+}
+
+/** 换掉扩展配置 ext:light:config 的任意字段（键名与后台设置一致：下划线） */
+function envWithLightCfg(cfg: Record<string, unknown>) {
+  const fake = fakeD1Sql([
+    {
+      test: /FROM bbs_kv/,
+      first: (params: readonly unknown[]) =>
+        params[0] === 'ext:light:config'
+          ? { v: JSON.stringify(cfg) }
+          : params[0] === 'extensions'
+            ? null
+            : { v: SETTING },
+    },
+    ...rules().filter((r) => !/FROM bbs_kv/.test(r.test.source)),
+  ]);
   return {
     env: {
       DB: fake.db,
@@ -176,10 +207,12 @@ describe('边缘缓存：游客只读接口', () => {
     expect(Array.from(edge.entries.keys()).every((k) => k.includes('fi-ua=human'))).toBe(true);
   });
 
-  it('登录轨 Cookie（sid/at/admin_at）绕开缓存：既不读也不写', async () => {
+  it('登录轨 Cookie（sid/at/admin_at）绕开缓存：既不读也不写，并标记 private', async () => {
     const { res, source } = await hit('/api/threads', { cookie: 'csrf=token1; sid=abcdef' });
     expect(res.headers.get('x-edge-cache')).toBeNull();
     expect(freshEntries().length).toBe(0);
+    // 共享缓存免疫：若站点前面套了自建 CDN 或误开 Cache Everything，这条带个人态的 200 也不能被存
+    expect(res.headers.get('cache-control')).toBe('private, no-store');
     expect(((await res.json()) as { code: number }).code).toBe(0); // 登录链路完整走通，非错误信封
     expect(source.calls.length).toBeGreaterThan(0); // 走完整链路
   });
@@ -195,6 +228,10 @@ describe('边缘缓存：游客只读接口', () => {
     const login = { cookie: 'csrf=token1; sid=abcdef; at=x' };
     const first = await hit('/api/rank/users?type=new&limit=16');
     expect(first.res.headers.get('x-edge-cache')).toBe('MISS');
+    // 公共只读：全站同值，登录轨命中副本也不加 private（加了会挡住边缘回填）
+    const rankLogin = await hit('/api/rank/users?type=new&limit=16', login);
+    expect(rankLogin.res.headers.get('x-edge-cache')).toBe('HIT');
+    expect(rankLogin.res.headers.get('cache-control')).toBeNull();
     const body = await first.res.json();
     expect(freshEntries().length).toBe(1);
 
@@ -592,6 +629,15 @@ describe('边缘缓存：SPA 壳 HTML（人类页面导航）', () => {
     expect(html).toContain('<link rel="icon" href="/files/site/favicon.png?v=1">');
   });
 
+  /* 刷新时顶栏先闪一下内置「FreeIDX」字标，是前端等 bootstrap 才拿到 logo 的副作用。
+     壳页把站点名 + 后台上传的 logo 内联下发，前端首帧就能画对（首次访问也零闪）。 */
+  it('壳页注入品牌：站点名 + logo_url（前端首帧直接用，不必等 bootstrap）', async () => {
+    const env = envWithSetting({ sitename: 'Dog区', logo_url: '/files/site/logo-abc.png?v=7' });
+    const html = await (await hit('/', {}, env as never)).res.text();
+    const boot = /<script>(window\.__FI_THEME__[\s\S]*?)<\/script>/.exec(html)?.[1] ?? '';
+    expect(boot).toContain('window.__FI_BRAND__={"sitename":"Dog区","logo":"/files/site/logo-abc.png?v=7"}');
+  });
+
   it('favicon 多尺寸：标签页只取 32×32，另派生 192 与 apple-touch-icon（同一版本号）', async () => {
     const env = envWithSetting({ favicon_url: '/files/site/favicon-32.png?v=99' });
     const html = await (await hit('/', {}, env as never)).res.text();
@@ -611,12 +657,10 @@ describe('边缘缓存：SPA 壳 HTML（人类页面导航）', () => {
 
   /* 字体是 font-display: swap：不预载不阻塞首屏文本，弱网下 123KB 与入口 JS 抢带宽得不偿失。
      这里直接执行壳页注入的那段脚本，断言 navigator.connection 各档位的实际行为。 */
-  it('字体预载：正常网络预载中文首片，弱网/省流量跳过', async () => {
-    const html = await (await hit('/', {}, envFor() as never)).res.text();
-    const bootScript = /<script>(window\.__FI_THEME__[\s\S]*?)<\/script>/.exec(html)?.[1] ?? '';
-    expect(bootScript).toContain('window.__FI_THEME__');
+  it('字体预载：仅 1 档（HarmonyOS）预载中文首片；0 档/弱网/省流量/非中文都不预载', async () => {
     const FONT = '/fonts/HarmonyOS_Sans_SC_Medium.subset.v2-00.woff2';
-    const run = (nav: Record<string, unknown>): string[] => {
+    const scriptOf = (html: string) => /<script>(window\.__FI_THEME__[\s\S]*?)<\/script>/.exec(html)?.[1] ?? '';
+    const run = (bootScript: string, nav: Record<string, unknown>): string[] => {
       const appended: string[] = [];
       const doc = {
         documentElement: { lang: '' },
@@ -636,11 +680,61 @@ describe('边缘缓存：SPA 壳 HTML（人类页面导航）', () => {
       );
       return appended;
     };
-    expect(run({ languages: ['zh-CN'] })).toContain(FONT);
-    expect(run({ languages: ['zh-CN'], connection: { effectiveType: '4g' } })).toContain(FONT);
-    expect(run({ languages: ['zh-CN'], connection: { saveData: true } })).not.toContain(FONT);
-    expect(run({ languages: ['zh-CN'], connection: { effectiveType: '3g' } })).not.toContain(FONT);
-    // 非中文界面本来就不预载这套字体
-    expect(run({ languages: ['en-US'] })).not.toContain(FONT);
+    // 0 档（系统默认字体）：正文都不引用这套字体，预载只会白下一片 woff2
+    const off = scriptOf(await (await hit('/', {}, envFor() as never)).res.text());
+    expect(off).toContain('window.__FI_THEME__');
+    expect(run(off, { languages: ['zh-CN'] })).not.toContain(FONT);
+    // 1 档：中文界面正常网络预载，弱网/省流量跳过，非中文不预载
+    const onEnv = envWithLightFont(1);
+    /* 壳页 HTML 的缓存键与路径无关（全站共用一条副本）：换环境前必须清掉，否则拿到上一条 0 档产物 */
+    /* L0 是 isolate 级进程缓存（30s）：上一条 0 档请求已缓存了 light 配置，换环境必须先清 */
+    l0Clear();
+    const onHtml = await (await hit('http://font-1.test/', {}, onEnv as never)).res.text();
+    const on = scriptOf(onHtml);
+    expect(run(on, { languages: ['zh-CN'] })).toContain(FONT);
+    expect(run(on, { languages: ['zh-CN'], connection: { effectiveType: '4g' } })).toContain(FONT);
+    expect(run(on, { languages: ['zh-CN'], connection: { saveData: true } })).not.toContain(FONT);
+    expect(run(on, { languages: ['zh-CN'], connection: { effectiveType: '3g' } })).not.toContain(FONT);
+    expect(run(on, { languages: ['en-US'] })).not.toContain(FONT);
+  });
+
+  it('全站固定暗色：壳页 <html> 首帧就带 dark；固定白色/跟随访客都不带', async () => {
+    const hasDark = (html: string) => /<html[^>]*class="[^"]*\bdark\b/.test(html);
+    /* 出厂（theme_mode 未配置 → 0 = 跟随访客）不加 dark，交给前端按访客选择决定 */
+    expect(hasDark(await (await hit('/', {}, envFor() as never)).res.text())).toBe(false);
+    l0Clear();
+    const dark = await (await hit('http://dark-1.test/', {}, envWithLightCfg({ theme_mode: '2' }) as never)).res.text();
+    expect(hasDark(dark)).toBe(true);
+    l0Clear();
+    const light = await (await hit('http://light-1.test/', {}, envWithLightCfg({ theme_mode: '1' }) as never)).res.text();
+    expect(hasDark(light)).toBe(false);
+    /* 壳页其余注入不受影响：主题/语言/品牌仍在 */
+    expect(light).toContain('window.__FI_THEME__');
+    expect(light).toContain('window.__FI_BRAND__');
+  });
+});
+
+describe('边缘缓存：列表代际（写后即时可见）', () => {
+  it('发帖推进代际后，同一个列表 URL 立刻 MISS 而不是继续吃旧副本', async () => {
+    const source = envFor();
+    const first = await hit('/api/threads', {}, source);
+    expect(first.res.headers.get('x-edge-cache')).toBe('MISS');
+    const second = await hit('/api/threads', {}, source);
+    expect(second.res.headers.get('x-edge-cache')).toBe('HIT');
+
+    // 模拟发帖：write 路径 bumpListEpoch 写新代际
+    await bumpListEpoch(new Cache(source.env as never, (source.env as unknown as { DB: never }).DB));
+
+    const third = await hit('/api/threads', {}, source);
+    expect(third.res.headers.get('x-edge-cache')).toBe('MISS');
+    // 旧代际的副本还在，但键不同 → 不会再被命中（按自身 TTL 自然过期）
+    expect(freshEntries().length).toBe(2);
+  });
+
+  it('非列表接口不带代际参数：键里不出现 fi-ep', async () => {
+    await hit('/api/rank/users');
+    const keys = [...edge.entries.keys()];
+    expect(keys.length).toBeGreaterThan(0);
+    expect(keys.every((k) => !/[?&]fi-ep=/.test(k))).toBe(true);
   });
 });

@@ -9,6 +9,7 @@ import {
   GroupId,
   RunLevel,
   effectiveBanScope,
+  normForumColor,
   normNameI18n,
   normalizeForumLang,
   type NavItem,
@@ -56,6 +57,10 @@ export interface ForumRow extends ForumForAccess {
   seo_keywords_i18n: string;
   /** 版块栏图标显示开关（0029）：1 = 显示（默认），0 = 只显示版块名 */
   icon_show: number;
+  /** 版块名颜色（0038）：#rrggbb，空串 = 未配置（主题默认文字色） */
+  name_color: string;
+  /** 无权限时是否仍显示版块入口（0039）：1 = 显示（点击提示无权限），0 = 历史行为（不出现） */
+  show_locked: number;
 }
 
 /**
@@ -130,6 +135,10 @@ export async function loadForumlist(cache: Cache, db: D1b): Promise<Record<numbe
       f.seo_keywords_i18n = String(f.seo_keywords_i18n ?? '');
       /* 0029：缺列/空值一律按「显示」处理（历史数据与默认口径一致） */
       f.icon_show = f.icon_show === 0 ? 0 : 1;
+      /* 0038：颜色只放行 #rrggbb（会进前端 style.color），非法值当未配置 */
+      f.name_color = normForumColor(f.name_color);
+      /* 0039：缺列/空值按「不显示」处理（历史数据零变化） */
+      f.show_locked = f.show_locked === 1 ? 1 : 0;
       out[f.fid] = { ...f, accesson: Number(f.accesson), accesslist: {} };
     }
     for (const a of access.results) {
@@ -214,12 +223,20 @@ export async function loadSetting(cache: Cache, db: D1b): Promise<SiteSetting> {
       forumOrderby: raw.forum_orderby === 1 ? 1 : 0,
       updateViewsOn: !!raw.update_views_on,
       uploadMaxSize: Number(raw.upload_max_size ?? 20971520),
+      /* 防灌水频率闸（秒；缺省即推荐值，0 = 关闭该条限制） */
+      postInterval: Number(raw.post_interval ?? 60) || 0,
+      replyInterval: Number(raw.reply_interval ?? 20) || 0,
+      replySameInterval: Number(raw.reply_same_interval ?? 10) || 0,
       lang: String(raw.lang ?? 'en-us'),
       /* 后台界面语言（与前台站点语言相互独立；缺省跟随站点语言） */
       adminLang: String(raw.admin_lang ?? raw.lang ?? 'en-us'),
       creditThread: Number(raw.credit_thread ?? 0),
       creditReply: Number(raw.credit_reply ?? 0),
       creditDailyFirst: Number(raw.credit_daily_first ?? 0),
+      /* 精华有效期（天）：缺省 30/15/7；0 视为该档不设期限（写入 digest_until=0 → 永不过期） */
+      digestDays1: Number(raw.digest_days_1 ?? 30),
+      digestDays2: Number(raw.digest_days_2 ?? 15),
+      digestDays3: Number(raw.digest_days_3 ?? 7),
       /* 审核两开关（tt_check：kv setting 存 1/0 数字，asBool01 口径） */
       userCheck: raw.user_check === 1 || raw.user_check === '1' || raw.user_check === true,
       recycle: raw.recycle === 1 || raw.recycle === '1' || raw.recycle === true,

@@ -202,12 +202,25 @@ export function DiscoveryPage() {
                       )}
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-2">
-                          <Link to={`/forum/${f.fid}`} className="min-w-0 truncate text-sm font-medium text-foreground hover:text-brand" title={fname(f)}>
-                            {fname(f)}
+                          <Link
+                            to={`/forum/${f.fid}`}
+                            className="min-w-0 truncate text-sm font-medium text-foreground hover:text-brand"
+                            title={fname(f)}
+                          >
+                            {/* 0038：版块名颜色（后台逐版块配） */}
+                            <span style={f.nameColor ? { color: f.nameColor } : undefined}>{fname(f)}</span>
                           </Link>
-                          <span className="shrink-0 rounded-full bg-[#303133] px-2 py-0.5 text-[12px] leading-none text-white tabular-nums">
-                            {f.threads}
-                          </span>
+                          {/* 0039：锁定入口（无读权限、后台允许展示）—— 主题数不对外，改挂一个锁角标 */}
+                          {f.locked === 1 ? (
+                            <span className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-lt-soft px-2 py-0.5 text-[12px] leading-none text-zh-grey">
+                              <Icon name="lock" className="size-3" />
+                              {t('forum_locked_badge')}
+                            </span>
+                          ) : (
+                            <span className="shrink-0 rounded-full bg-[#303133] px-2 py-0.5 text-[12px] leading-none text-white tabular-nums">
+                              {f.threads}
+                            </span>
+                          )}
                           <span className="shrink-0 rounded-full bg-destructive/10 px-2 py-0.5 text-[12px] leading-none text-destructive tabular-nums">
                             {f.todayposts}
                           </span>
@@ -271,7 +284,7 @@ export function DiscoveryPage() {
                         <Icon name="folder" className="size-3.5 text-zh-grey" />
                       </span>
                     )}
-                    <span className="min-w-0 truncate text-xs text-foreground">{fname(f)}</span>
+                    <span className="min-w-0 truncate text-xs text-foreground" style={f.nameColor ? { color: f.nameColor } : undefined}>{fname(f)}</span>
                   </Link>
                   <span className="shrink-0 text-[12px] tabular-nums text-lt-grey">{f.threads}</span>
                 </li>

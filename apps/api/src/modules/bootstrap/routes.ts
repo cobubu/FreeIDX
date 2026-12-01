@@ -34,7 +34,29 @@ export function bootstrapRoutes(): Hono<ReadEnv> {
       remember(cache, 'email:on', async () => (await getEmailProvider(c.env, db, cache)) !== null),
     ]);
     const visible = forumListAccessFilter(forumlist, viewer.gid, grouplist);
-    const nodes = Object.values(visible)
+    /**
+     * 0039「看得到、进不去」：show_locked=1 的版块即使当前访问者没有 allowread，
+     * 也下发一个**入口占位**（locked: 1）。只带 fid / 名称 / 图标 / 颜色 / 上级版块——
+     * 简介、公告、主题数、今日帖一律不带（不泄露受保护版块的元数据）；点进去仍由
+     * 版块页接口按 allowread 拒绝（NO_PERMISSION），前端据此渲染「仅会员可见」提示页。
+     * 默认 show_locked=0，未开启的版块行为与历史完全一致（不出现）。
+     */
+    const lockedEntries = Object.values(forumlist)
+      .filter((f) => f.show_locked === 1 && !visible[f.fid])
+      .map((f) => ({
+        ...f,
+        /* 元数据一律清零 / 置空：不向前台泄露受保护版块的简介、公告、主题数、SEO */
+        brief: '',
+        threads: 0,
+        todayposts: 0,
+        todaythreads: 0,
+        announcement: '',
+        seo_title: '',
+        seo_keywords: '',
+      }));
+    /** 只有入口、没有读权限的版块 fid —— 前台据此在导航里标记锁并渲染「进不去」提示页 */
+    const lockedFids = new Set(lockedEntries.map((f) => f.fid));
+    const nodes = [...Object.values(visible), ...lockedEntries]
       .sort(forumRankCompare)
       .map((f) => ({
         fid: f.fid,
@@ -54,6 +76,8 @@ export function bootstrapRoutes(): Hono<ReadEnv> {
         iconUrl: f.icon_url,
         /* 图标显示开关（0029）：0 = 前台版块栏只显示版块名，不渲染图标 */
         iconShow: f.icon_show,
+        /* 版块名颜色（0038）：#rrggbb，空串 = 未配置（前端按主题默认色） */
+        nameColor: f.name_color,
         announcement: f.announcement,
         /* 公告多语言（0028）**不下发**：只有版块页用它，而版块页自己的
            GET /api/forums/:fid/threads 已随 forum 对象带上 announcementI18n
@@ -69,6 +93,8 @@ export function bootstrapRoutes(): Hono<ReadEnv> {
         parentFid: f.parent_fid,
         /* 生效内容语言（0024，已含父版块继承）：非空时发帖页锁定语言选择，服务端强制该语言 */
         lang: forumLangOf(forumlist, f.fid),
+        /* 0039：1 = 只有入口、没有读权限（见上面的 lockedEntries 说明） */
+        locked: lockedFids.has(f.fid) ? 1 : 0,
       }));
     const groups = Object.values(grouplist).map((g) => ({
       gid: g.gid,
@@ -193,6 +219,8 @@ interface BootstrapMe {
   banReason: string;
   seeCheck: boolean;
   v: string;
+  /** 管理员挂的自定义称号（空串 = 不显示） */
+  title: string;
 }
 
 /**
@@ -258,5 +286,7 @@ async function loadMe(db: D1b, uid: number, grouplist: Record<number, GroupForAc
     seeCheck: hasSeeCheck(grouplist[Number(u.gid)]),
     /** 认证头衔（'0'=未认证；个人中心头像旁 V 标） */
     v: String(u.v ?? '0'),
+    /** 管理员挂的自定义称号（空串 = 不显示） */
+    title: String(u.title ?? ''),
   };
 }
