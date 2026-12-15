@@ -31,6 +31,57 @@ export interface UserBrief {
   avatar: number;
 }
 
+/** 徽章视图（0042）：定义字段 + 用户获得来源/时间 */
+export interface BadgeView {
+  badgeId: number;
+  name: string;
+  /** emoji 文本或图片 URL（/files/...、http(s)://） */
+  icon: string;
+  /** 主题色 #rrggbb */
+  color: string;
+  /** 档位（越大越高，侧栏/帖子旁只展示最高一枚） */
+  level: number;
+  /** exp=经验徽章 / gold=金币军职勋章 / manual=手动徽章 */
+  kind?: string;
+  description: string;
+  /** register=注册默认 / exp=经验自动 / gold=金币自动 / admin=管理员派发 */
+  source: string;
+  obtainDate: number;
+}
+
+/** 经验→下一档徽章进度（个人主页/侧栏） */
+export interface BadgeProgress {
+  currentExp: number;
+  currentLevel: number;
+  top: BadgeView | null;
+  next: {
+    badgeId: number;
+    name: string;
+    icon: string;
+    color: string;
+    level: number;
+    needExp: number;
+    description: string;
+  } | null;
+  needExp: number;
+}
+
+/** 金币→下一枚军职勋章进度（个人主页/侧栏/详情作者卡） */
+export interface MedalProgress {
+  currentGold: number;
+  top: BadgeView | null;
+  next: {
+    badgeId: number;
+    name: string;
+    icon: string;
+    color: string;
+    level: number;
+    needGold: number;
+    description: string;
+  } | null;
+  needGold: number;
+}
+
 export interface ForumNode {
   fid: number;
   name: string;
@@ -58,6 +109,13 @@ export interface ForumNode {
   iconUrl?: string;
   /** 版块栏图标显示开关（0029）：0 = 前台版块栏只显示版块名、不渲染图标；缺省/1 = 显示 */
   iconShow?: number;
+  /** 版块名颜色（0038）：#rrggbb；缺省/空 = 未配置，用主题默认文字色。
+   *  只影响「名称的展示颜色」（版块栏 / 版块页标题 / 列表版块标签 / 发现页网格）。 */
+  nameColor?: string;
+  /** 0039「看得到、进不去」：1 = 当前访问者没有读权限，只是导航里的入口占位。
+   *  这种节点不带简介/公告/主题数；点进去由版块页接口返回 NO_PERMISSION，
+   *  前端渲染「仅会员可见」提示页而不是让版块整个消失。缺省/0 = 正常可读版块。 */
+  locked?: number;
   /** 版块公告（公告卡/绿底 alert）。bootstrap 只下发这个单值；
    *  公告多语言（0028）由版块页自己的 GET /api/forums/:fid/threads 随 forum 对象下发。 */
   announcement?: string;
@@ -117,6 +175,12 @@ export interface ThreadListItem {
   snippet?: string;
   /** 内容语言（zh/en/ja/ko/ru/th/de/fr/es/other；空/缺省 = 未指定，不参与语言过滤） */
   lang?: string;
+  /** 测试标签：0=无 1=已测可用 2=测试不可用（仅管理组可设置，列表/详情均下发） */
+  testStatus?: number;
+  /** 回复奖励金币：>0 表示「回复即得金币」奖励帖（仅管理组可发），每用户每帖仅首次回复可得 */
+  replyGold?: number;
+  /** 作者最高徽章（所有人可见；无徽章不下发） */
+  badge?: BadgeView | null;
   /** 已读标记为纯前端 localStorage，不占 DTO */
 }
 
@@ -137,6 +201,8 @@ export interface PostReplyItem {
   avatar: number;
   /** 预设头像路径（avatar=0 且 avatar_auto 非 '0' 时下发） */
   avatar_auto?: string;
+  /** 作者最高徽章（热门回复楼层） */
+  badge?: BadgeView | null;
   createDate: number;
   messageFmt: string;
 }
@@ -167,8 +233,8 @@ export interface AttachItem {
   height: number;
   downloads: number;
   createDate: number;
-  /** 付费附件价格（积分，0=免费，§15.1）：前端据此渲染付费墙与下载放行 */
-  credits?: number;
+  /** 附件级回复可见：true=需回复本帖后才可预览/下载（仅在当前用户已解锁时随详情下发） */
+  replyHide?: boolean;
 }
 
 export interface PostItem {
@@ -181,6 +247,8 @@ export interface PostItem {
   v?: string;
   /** 作者预设头像路径（avatar=0 且 avatar_auto 非 '0' 时下发） */
   avatar_auto?: string;
+  /** 作者最高徽章（所有人可见；无徽章不下发） */
+  badge?: BadgeView | null;
   isfirst: number;
   doctype: number & (typeof DocType)[keyof typeof DocType];
   quotepid: number;
@@ -196,6 +264,8 @@ export interface PostItem {
   allowupdate: boolean;
   allowdelete: boolean;
   attaches?: AttachItem[];
+  /** 本楼层被「回复可见」隐藏的附件数（未解锁时下发，前端渲染锁定条；已解锁或无隐藏件时缺省） */
+  lockedAttachCount?: number;
   quoted?: { pid: number; username: string; messageSnippet: string };
   /** 楼层点赞数（bbs_post_like 实时 COUNT） */
   likes: number;
@@ -221,6 +291,22 @@ export interface ModForumData {
   perms: { allowmod: boolean; allowdelete: boolean; allowmove: boolean };
 }
 
+/** 帖子金币奖励公开记录（管理员发奖，进帖全员可见） */
+export interface ThreadRewardView {
+  rewardId: number;
+  tid: number;
+  /** 发放管理员 */
+  uid: number;
+  username: string;
+  avatar: number;
+  avatarAuto?: number;
+  /** 奖励金币数 */
+  gold: number;
+  /** 管理员备注（可空） */
+  note: string;
+  createDate: number;
+}
+
 export interface ThreadDetail {
   thread: ThreadListItem;
   /** nameI18n：版块名多语言（0027），前台按当前界面语言取词 */
@@ -243,10 +329,14 @@ export interface ThreadDetail {
   favorited: boolean;
   /** tt_credits：付费内容是否可见（作者本人 / 已购 / content_buy=0 或无 [ttPay] 段时为 true） */
   purchased: boolean;
+  /** 回复可见：作者本人或已回复过本帖的登录用户为 true；false 时正文里的 [hide] 段只剩空标记 */
+  hiddenVisible: boolean;
   /** thread_postlist_before：同版块上一篇（tid 更小者；无则 null 或不下发） */
   prev?: { tid: number; subject: string } | null;
   /** 同版块下一篇（tid 更大者；无则 null 或不下发） */
   next?: { tid: number; subject: string } | null;
+  /** 管理员金币奖励公开记录（发放人/金额/备注/时间，全员可见；无奖励为空数组） */
+  rewards: ThreadRewardView[];
 }
 
 /** 收藏者：GET /api/threads/:tid/favoriters */
@@ -287,6 +377,8 @@ export interface BootstrapPayload {
         avatar_auto?: string;
         /** 主页背景预设编号（'0'=默认 bg-0.png） */
         bgimg?: string;
+        /** 管理员挂的自定义称号（空串/缺省 = 不显示） */
+        title?: string;
       })
     | null;
   /** 扩展插件经 bootstrap:contribute 注入（§12 契约 ⑦），如 ads 配置 */
@@ -337,6 +429,12 @@ export interface SiteSetting {
   forumOrderby: 0 | 1; // 0 顶贴时间 1 发帖时间
   updateViewsOn: boolean;
   uploadMaxSize: number;
+  /** 同用户两次发主题最小间隔（秒，0=不限） */
+  postInterval: number;
+  /** 同用户两次回帖最小间隔（秒，0=不限） */
+  replyInterval: number;
+  /** 同用户在同一主题连续回帖的最小间隔（秒，0=不限） */
+  replySameInterval: number;
   lang: string;
   /** 后台界面语言（后台设置 admin_lang，与前台站点 lang 相互独立；缺省回落 lang） */
   adminLang: string;
@@ -344,6 +442,10 @@ export interface SiteSetting {
   creditThread?: number;
   creditReply?: number;
   creditDailyFirst?: number;
+  /** 精华有效期（天，后台可配；缺省 30/15/7）：设精华时写入 digest_until，到期由 cron 自动取消 */
+  digestDays1?: number;
+  digestDays2?: number;
+  digestDays3?: number;
   /** 注册审核开关（tt_check user_check：新注册用户 ok=0 待审核，未过审禁发帖回帖） */
   userCheck: boolean;
   /** 回收站开关（tt_check recycle：版主删除主题改为软删除 ok=-2） */
@@ -424,6 +526,8 @@ export interface CreateThreadReq {
   message: string;
   doctype: number;
   attachAids?: number[];
+  /** 附件级回复可见：勾选的附件 aid（须为 attachAids 子集），关联时写 bbs_attach.reply_hide */
+  replyHideAids?: number[];
   /** 收费帖设置：仅 allowsell 组生效；>0 即收费，type 1=经验 2=金币 3=人民币（单位分） */
   contentBuy?: number;
   contentBuyType?: number;
@@ -433,6 +537,8 @@ export interface CreateThreadReq {
   tags?: string[];
   /** 内容语言（zh/en/ja/ko/ru/th/de/fr/es/other）：显式选择优先，缺省由服务端按标题+正文自动检测 */
   lang?: string;
+  /** 回复奖励金币（奖励帖）：仅管理组 gid∈{1,2} 生效，>0 时回帖用户首次回复可得；上限 10000 */
+  replyGold?: number;
 }
 
 export interface CreatePostReq {
@@ -440,13 +546,15 @@ export interface CreatePostReq {
   doctype: number;
   quotepid?: number;
   attachAids?: number[];
+  /** 附件级回复可见：勾选的附件 aid（须为 attachAids 子集），关联时写 bbs_attach.reply_hide */
+  replyHideAids?: number[];
   turnstileToken?: string;
 }
 
 export interface ModThreadsReq {
   tids: number[];
-  action: 'top' | 'untop' | 'close' | 'delete' | 'move' | 'digest';
-  value?: number; // top/digest 级别或 move 目标 fid
+  action: 'top' | 'untop' | 'close' | 'delete' | 'move' | 'digest' | 'test';
+  value?: number; // top/digest 级别、move 目标 fid 或 test 三态（0/1/2）
 }
 
 export type { UserPerm };

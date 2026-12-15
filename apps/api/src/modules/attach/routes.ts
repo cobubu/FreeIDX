@@ -14,11 +14,12 @@ import { Code } from '@freeidx/shared';
 import { AppError, ok } from '../../middleware/envelope';
 import type { D1b, Stmt } from '../../core/db';
 import type { Cache } from '../../core/cache';
-import { loadForumlist, loadGrouplist, loadViewer, makeAccessCtx, loadSetting } from '../../core/loaders';
+import { loadForumlist, loadGrouplist, loadViewer, makeAccessCtx } from '../../core/loaders';
 import { forumAccessMod, forumAccessUser } from '../../core/access';
-import { chargePoints, creditDeltaStmts, loadCreditsRules, upgradeGroupByCredits } from '../../core/points';
+import { creditDeltaStmts, loadCreditsRules, upgradeGroupByCredits } from '../../core/points';
 import { getExtensions } from '../../core/extensions';
 import { decodeBase64, intParam, type ReadEnv } from '../shared';
+import { needsPurchase } from '../thread/paid';
 import type { ApiT } from '../../core/i18n';
 import {
   ATTACH_MAX_BYTES,
@@ -60,18 +61,26 @@ interface ReadAttach {
   aid: number;
   uid: number;
   tid: number;
+  /** 所属楼层（status=1 时有效）；删除时回写帖子/主题附件计数用 */
+  pid: number;
   filename: string;
   orgfilename: string;
   filesize: number;
   isimage: number;
   status: number;
   credits: number;
+  /** 金币售价（credit_type=2 时使用；与 credits/rmbs 互斥，仅一列 >0） */
+  golds: number;
+  /** 人民币售价（credit_type=3 时使用，站内余额单位与整帖购买一致） */
+  rmbs: number;
+  /** 附件级回复可见：1=需回复本帖后才可预览/下载 */
+  reply_hide: number;
 }
 
 async function readAttach(db: D1b, aid: number, t: ApiT): Promise<ReadAttach> {
   const a = await db
     .prepare<ReadAttach>(
-      'SELECT aid,uid,tid,filename,orgfilename,filesize,isimage,status,credits FROM bbs_attach WHERE aid = ?',
+      'SELECT aid,uid,tid,pid,filename,orgfilename,filesize,isimage,status,credits,golds,rmbs,reply_hide FROM bbs_attach WHERE aid = ?',
     )
     .bind(aid)
     .first<ReadAttach>();
@@ -92,7 +101,6 @@ async function createAttachment(c: Ctx): Promise<Response> {
   let isimage = 0;
   let width = 0;
   let height = 0;
-  let creditsPrice = 0;
 
   const ct = c.req.header('content-type') ?? '';
   if (ct.includes('multipart/form-data')) {
@@ -109,7 +117,6 @@ async function createAttachment(c: Ctx): Promise<Response> {
     isimage = Number(fd.get('is_image') ?? 0);
     width = Number(fd.get('width') ?? 0);
     height = Number(fd.get('height') ?? 0);
-    creditsPrice = Math.max(0, Math.floor(Number(fd.get('credits') ?? 0)) || 0);
   } else {
     let b: Record<string, unknown>;
     try {
@@ -123,7 +130,6 @@ async function createAttachment(c: Ctx): Promise<Response> {
     isimage = Number(b.is_image ?? 0);
     width = Number(b.width ?? 0);
     height = Number(b.height ?? 0);
-    creditsPrice = Math.max(0, Math.floor(Number(b.credits ?? 0)) || 0);
   }
 
   if (!name) throw new AppError(Code.VALIDATION_ERROR, t('attach.nameRequired'));
@@ -140,13 +146,13 @@ async function createAttachment(c: Ctx): Promise<Response> {
   await filesBucket(c.env).put(key, bytes, { httpMetadata: { contentType: 'application/octet-stream' } });
 
   const created = now();
-  // 付费附件价格（T5-2，§15.1）：credits 已在上方归一为非负整数（0=免费）
+  // v7：附件不再支持单件定价（credits/golds/rmbs 列保留但恒写 0）；下载统一由整帖购买 / 回复可见 / 版块权限控制。
   const row = await core.db
     .prepare<{ aid: number }>(
-      `INSERT INTO bbs_attach (tid,pid,uid,filesize,width,height,filename,orgfilename,filetype,create_date,downloads,isimage,status,credits)
-       VALUES (0,0,?,?,?,?,?,?,?,?,0,?,0,?) RETURNING aid`,
+      `INSERT INTO bbs_attach (tid,pid,uid,filesize,width,height,filename,orgfilename,filetype,create_date,downloads,isimage,status)
+       VALUES (0,0,?,?,?,?,?,?,?,?,0,?,0) RETURNING aid`,
     )
-    .bind(v.uid, bytes.length, width, height, key, name, filetype, created, isimage, creditsPrice)
+    .bind(v.uid, bytes.length, width, height, key, name, filetype, created, isimage)
     .first<{ aid: number }>();
   const aid = Number(row?.aid ?? 0);
   if (!aid) throw new AppError(Code.SYSTEM_ERROR, t('attach.writeFailed'));
@@ -173,7 +179,6 @@ async function createAttachment(c: Ctx): Promise<Response> {
       isimage,
       downloads: 0,
       status: 0,
-      credits: creditsPrice,
     },
   });
 }
@@ -203,9 +208,32 @@ async function deleteAttachment(c: Ctx): Promise<Response> {
     }
   }
 
-  await core.db.batch([
-    core.db.prepare('DELETE FROM bbs_attach WHERE aid = ?').bind(aid) as unknown as Stmt,
-  ]);
+  const stmts: Stmt[] = [core.db.prepare('DELETE FROM bbs_attach WHERE aid = ?').bind(aid) as unknown as Stmt];
+  /* 已关联附件（status=1）删除后必须同步扣减帖子/主题的 images|files 计数：
+     associateAttachments 只在关联时累加，此处不扣会让「附件数」永久虚高。
+     status=0 的暂存件从未计入，不动计数。 */
+  if (Number(a.status) === 1 && Number(a.pid) > 0) {
+    const isImg = Number(a.isimage) > 0;
+    const dImg = isImg ? 1 : 0;
+    const dFile = isImg ? 0 : 1;
+    stmts.push(
+      core.db
+        .prepare('UPDATE bbs_post SET images = MAX(images - ?, 0), files = MAX(files - ?, 0) WHERE pid = ?')
+        .bind(dImg, dFile, Number(a.pid)) as unknown as Stmt,
+    );
+    const first = await core.db
+      .prepare<{ isfirst: number }>('SELECT isfirst FROM bbs_post WHERE pid = ?')
+      .bind(Number(a.pid))
+      .first<{ isfirst: number }>();
+    if (Number(first?.isfirst ?? 0) === 1) {
+      stmts.push(
+        core.db
+          .prepare('UPDATE bbs_thread SET images = MAX(images - ?, 0), files = MAX(files - ?, 0) WHERE tid = ?')
+          .bind(dImg, dFile, Number(a.tid)) as unknown as Stmt,
+      );
+    }
+  }
+  await core.db.batch(stmts);
   // 原件 + 缩略图一次批删（R2 批量删除按 1 个子请求计）；缩略图缺失不算失败
   await filesBucket(c.env).delete(attachObjectKeys(aid, a.filename));
   return ok(c, t('common.deleted'), { data: { aid } });
@@ -243,7 +271,8 @@ async function attachVisibilityGate(
   v: Awaited<ReturnType<typeof loadViewer>>;
   ctx: ReturnType<typeof makeAccessCtx>;
   grouplist: Awaited<ReturnType<typeof loadGrouplist>>;
-  exempt: boolean;
+  /** 下载扣分（down_* 站点规则）豁免：作者本人/管理员/超版/已购整帖 */
+  skipDownloadFee: boolean;
   /** 游客视角是否同样可见：false 时响应必须 private，否则登录用户先访问的副本会外溢给游客 */
   guestReadable: boolean;
 }> {
@@ -256,7 +285,8 @@ async function attachVisibilityGate(
   const guestCtx = makeAccessCtx({ uid: 0, gid: 0 }, forumlist, grouplist);
   const guestReadable =
     forumAccessUser(guestCtx, Number(th.fid), 'allowread') &&
-    forumAccessUser(guestCtx, Number(th.fid), 'allowdown');
+    forumAccessUser(guestCtx, Number(th.fid), 'allowdown') &&
+    Number(a.reply_hide) !== 1;
   // 版块可见性 + 主题审核态：免费附件同样不能绕过（按 aid 遍历即可读到私密版块/待审主题的附件）
   if (!forumAccessUser(ctx, Number(th.fid), 'allowread') || !forumAccessUser(ctx, Number(th.fid), 'allowdown')) {
     throw new AppError(Code.NO_PERMISSION, t('attach.downloadDenied'));
@@ -264,46 +294,45 @@ async function attachVisibilityGate(
   if (Number(th.ok) !== 1 && v.uid !== Number(th.uid) && v.gid !== 1 && !forumAccessMod(ctx, Number(th.fid), 'allowdelete')) {
     throw new AppError(Code.NO_PERMISSION, t('attach.downloadDenied'));
   }
-
-  // 付费主题未购拦截：主题 content_buy>0 且访问者非主题作者、未购（paylist type=1）→ 拒绝。
-  if (Number(th.content_buy ?? 0) > 0 && v.uid !== Number(th.uid)) {
-    const paid =
+  /* 附件级回复可见（reply_hide=1）：主题作者 / 附件上传者 / 管理员放行；其余登录用户须在本帖有 ok=1 回帖，
+     游客一律拒绝。预览与下载共用本闸门，堵住按 aid 直取等绕过路径。 */
+  if (
+    Number(a.reply_hide) === 1 &&
+    v.uid !== Number(th.uid) &&
+    v.uid !== Number(a.uid) &&
+    v.gid !== 1 &&
+    v.gid !== 2
+  ) {
+    const replied =
       v.uid > 0
         ? await core.db
-            .prepare<{ plid: number }>('SELECT plid FROM bbs_paylist WHERE tid = ? AND uid = ? AND type = 1')
+            .prepare<{ x: number }>('SELECT 1 AS x FROM bbs_post WHERE tid = ? AND uid = ? AND ok = 1 LIMIT 1')
             .bind(Number(a.tid), v.uid)
-            .first<{ plid: number }>()
+            .first<{ x: number }>()
         : null;
+    if (!replied) throw new AppError(Code.NO_PERMISSION, t('attach.replyRequired'));
+  }
+
+  /* 整帖购买闸门（v7：附件不再单独定价，付费帖附件统一随整帖购买放行）：
+     主题作者 / 附件上传者 / 管理员(gid=1) / 超版(gid=2) 豁免；其余登录用户须有 bbs_paylist type=1
+     购买记录，游客一律要求登录。口径与详情页共用 modules/thread/paid.ts 的 needsPurchase()。 */
+  const threadBuyRequired = needsPurchase({ contentBuy: th.content_buy, hasPayBlock: false, attachCount: 1 });
+  const threadStaff = v.uid === Number(th.uid) || v.uid === Number(a.uid) || v.gid === 1 || v.gid === 2;
+  let threadPaid = false;
+  if (threadBuyRequired && !threadStaff) {
+    if (v.uid <= 0) throw new AppError(Code.NOT_LOGIN, t('attach.loginForDownload'));
+    const paid = await core.db
+      .prepare<{ plid: number }>('SELECT plid FROM bbs_paylist WHERE tid = ? AND uid = ? AND type = 1')
+      .bind(Number(a.tid), v.uid)
+      .first<{ plid: number }>();
     if (!paid) throw new AppError(Code.NO_PERMISSION, t('attach.buyRequired'));
+    threadPaid = true;
+  } else if (threadBuyRequired && threadStaff) {
+    threadPaid = true;
   }
-
-  // 付费附件（T5-2，§15.1）：上传者/管理员/（可配）版主/VIP 免扣；其余需付积分（下载侧负责扣费，预览侧拒绝）。
-  const price = Number(a.credits ?? 0);
-  if (price <= 0) return { v, ctx, grouplist, exempt: true, guestReadable };
-  const isUploader = v.uid > 0 && v.uid === Number(a.uid);
-  if (isUploader || v.gid === 1) return { v, ctx, grouplist, exempt: true, guestReadable };
-  if (v.uid <= 0) throw new AppError(Code.NOT_LOGIN, t('attach.loginForDownload'));
-  const setting = await loadSetting(core.cache, core.db);
-  const freeForMod = Number(setting.attachFreeForMod ?? 1) > 0 && forumAccessMod(ctx, Number(th.fid), 'allowdelete');
-  let freeForVip = false;
-  if (Number(setting.attachFreeForVip ?? 1) > 0) {
-    const vip = await core.db
-      .prepare<{ vip_expire_at: number }>('SELECT vip_expire_at FROM bbs_user WHERE uid = ?')
-      .bind(v.uid)
-      .first<{ vip_expire_at: number }>();
-    freeForVip = Number(vip?.vip_expire_at ?? 0) > now();
-  }
-  return { v, ctx, grouplist, exempt: freeForMod || freeForVip, guestReadable };
-}
-
-/** 付费附件「已付费下载过」判定：与扣费幂等键同源（bbs_point_log.biz_key = `attach:{aid}:{uid}`） */
-async function hasPaidAttach(core: { db: D1b }, uid: number, aid: number): Promise<boolean> {
-  if (uid <= 0) return false;
-  const row = await core.db
-    .prepare<{ x: number }>('SELECT 1 AS x FROM bbs_point_log WHERE uid = ? AND biz_key = ?')
-    .bind(uid, `attach:${aid}:${uid}`)
-    .first<{ x: number }>();
-  return Boolean(row);
+  // 下载扣分（down_* 站点规则）豁免：作者/上传者/管理员/超版，或已购整帖（购买后下载不再按次扣分）。
+  const skipDownloadFee = threadStaff || threadPaid;
+  return { v, ctx, grouplist, skipDownloadFee, guestReadable };
 }
 
 /** GET /api/attachments/:aid/preview */
@@ -325,15 +354,11 @@ async function previewAttachment(c: Ctx): Promise<Response> {
       .bind(Number(a.tid))
       .first<AttachThread>();
     if (!th) throw new AppError(Code.NO_PERMISSION, t('attach.downloadDenied'));
-    const price = Number(a.credits ?? 0);
-    const { v, exempt, guestReadable } = await attachVisibilityGate(core, c, a, th, t);
-    if (price > 0 && !exempt && !(await hasPaidAttach(core, v.uid, aid))) {
-      throw new AppError(Code.NO_PERMISSION, t('attach.downloadDenied'));
-    }
+    const { guestReadable } = await attachVisibilityGate(core, c, a, th, t);
     /* gated = 「不能进公共缓存」。除付费外还必须覆盖两类「登录后才看得到」的情况：
        - 主题非 ok=1：作者/版主/管理员仍可预览，但副本不应被游客命中；
        - 游客视角不可读/不可下：组内可见的私密版块图片同样不能落 CDN / 边缘。 */
-    gated = price > 0 || Number(th.content_buy ?? 0) > 0 || Number(th.ok) !== 1 || !guestReadable;
+    gated = Number(th.content_buy ?? 0) > 0 || Number(th.ok) !== 1 || Number(a.reply_hide) === 1 || !guestReadable;
   }
   /* `?t=1` = 列表缩略图：命中返回 400px WebP，缺失自动回退原图（存量附件零影响）。
      权限判定在上方已全部走完——读哪个对象都不改变可见性，故复用同一套闸门。 */
@@ -368,35 +393,17 @@ async function downloadAttachment(c: Ctx): Promise<Response> {
     .first<AttachThread>();
   if (!th) throw new AppError(Code.NOT_FOUND, t('common.threadNotFound'));
   // 可见性闸门（allowdown + 付费主题未购 + 付费附件免扣豁免）与预览共用，保证两端口径一致。
-  const { v, grouplist, exempt } = await attachVisibilityGate(core, c, a, th, t);
+  const { v, grouplist, skipDownloadFee } = await attachVisibilityGate(core, c, a, th, t);
 
-  // 先取 R2 对象再扣费：对象缺失/读取失败时不得已经扣了积分（否则重试还会再扣一次）。
+  // 下载是 GET（CSRF 不覆盖）：拒绝跨站顶层导航，防止外站链接诱导受害者下载/扣分。
+  const site = c.req.header('sec-fetch-site');
+  if (site && site !== 'same-origin' && site !== 'none') {
+    throw new AppError(Code.NO_PERMISSION, t('attach.downloadDenied'));
+  }
+
+  // 先取 R2 对象：对象缺失/读取失败时直接 404，不进入后续扣分与 downloads 计数。
   const data = await bucketBytes(c, a.filename);
   if (!data) throw new AppError(Code.NOT_FOUND, t('attach.fileNotFound'));
-
-  // 付费墙（T5-2，§15.1）：attach.credits>0 需先扣积分入账；上传者/管理员/（可配）版主/VIP 免扣，已购用户放行。
-  // downloads 计数与放行严格一致：扣减失败（积分不足）→ 拒服、计数不增。
-  const price = Number(a.credits ?? 0);
-  if (price > 0) {
-    // 下载是 GET（CSRF 不覆盖）：拒绝跨站顶层导航，防止外站链接诱导受害者付费下载扣分。
-    const site = c.req.header('sec-fetch-site');
-    if (site && site !== 'same-origin' && site !== 'none') {
-      throw new AppError(Code.NO_PERMISSION, t('attach.downloadDenied'));
-    }
-  }
-  if (price > 0 && !exempt) {
-    const res = await chargePoints(core, {
-      uid: v.uid,
-      price,
-      reason: 'attach_purchase',
-      bizKey: `attach:${aid}:${v.uid}`,
-      ts: now(),
-      incomeTo: Number(a.uid),
-    });
-    if (res === 'insufficient') {
-      throw new AppError(Code.FORM_INSUFFICIENT_CREDITS, t('attach.insufficientForAttach', { price }), { price });
-    }
-  }
 
   // 下载扣分：三币种规则全 0 则跳过；
   // 负向规则会把余额扣成负数 → 拒下载（credit_no_enough）；否则同批扣减并重算等级组。
@@ -404,7 +411,7 @@ async function downloadAttachment(c: Ctx): Promise<Response> {
   const dExp = Number(rules.down_exp ?? 0);
   const dGold = Number(rules.down_gold ?? 0);
   const dRmb = Number(rules.down_rmb ?? 0);
-  if (dExp !== 0 || dGold !== 0 || dRmb !== 0) {
+  if (!skipDownloadFee && (dExp !== 0 || dGold !== 0 || dRmb !== 0)) {
     // uid=0（游客）且有非零规则 → 拒绝下载
     if (v.uid <= 0) throw new AppError(Code.NO_PERMISSION, t('attach.groupDownloadDenied'));
     const u = await core.db
@@ -495,6 +502,8 @@ interface AssocArgs {
   pid: number;
   isfirst: boolean;
   aids: number[];
+  /** 需标记为回复可见的附件 aid（须为本批 status=0 且命中 aids 的行；其余忽略） */
+  replyHideAids?: number[];
 }
 
 /**
@@ -533,10 +542,11 @@ export async function associateAttachments(a: AssocArgs): Promise<void> {
     await bucket.delete(oldKey);
     if (Number(r.isimage) > 0) images++;
     else files++;
+    const replyHide = (a.replyHideAids ?? []).includes(Number(r.aid)) ? 1 : 0;
     stmts.push(
       a.db
-        .prepare('UPDATE bbs_attach SET tid = ?, pid = ?, filename = ?, status = 1 WHERE aid = ?')
-        .bind(a.tid, a.pid, newKey, Number(r.aid)) as unknown as Stmt,
+        .prepare('UPDATE bbs_attach SET tid = ?, pid = ?, filename = ?, status = 1, reply_hide = ? WHERE aid = ?')
+        .bind(a.tid, a.pid, newKey, replyHide, Number(r.aid)) as unknown as Stmt,
     );
   }
   // 计数用「累加本批」而非「覆盖」：本批仅取 status=0 待关联件，每个 aid 一生只被计一次，

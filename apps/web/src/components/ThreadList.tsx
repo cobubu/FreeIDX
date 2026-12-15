@@ -12,10 +12,11 @@ import { Link, useNavigate } from 'react-router';
 import { CONTENT_LANG_NATIVE_NAMES, type ContentLang, type ForumNode, type ThreadListItem } from '@freeidx/shared';
 import { fmtDate, threadThumbSrc } from '../lib/api';
 import { Avatar } from './Avatar';
+import { UserBadge } from './Badge';
 import { Icon } from './icons';
 import { VBadge } from './VBadge';
 import { Pill, TagBadge, cx } from './ui';
-import { Highlight } from './Highlight';
+import { Highlight, plainTitle } from './Highlight';
 import { useReadUnread } from '../hooks/useReadUnread';
 import { useAuth } from '../store/auth';
 import { useForumName, useT } from '../lib/i18n';
@@ -34,12 +35,26 @@ export interface ThreadPageData {
 
 /** 关键词高亮见 components/Highlight.tsx（与搜索页共用唯一实现） */
 
-/** 置顶徽章（top=3 全站 jb-pink / top∈1..2 本版 jb-yellow） */
+/** 置顶徽章（top=3 全站 jb-pink / top=2 本版强置 jb-red / top=1 本版 jb-yellow） */
 function TopBadge({ top }: { top: number }) {
   const t = useT();
   if (top <= 0) return null;
+  if (top === 3) {
+    return (
+      <Pill jb="jb-pink" title={t('top_level_3')}>
+        {t('top_site_badge')}
+      </Pill>
+    );
+  }
+  if (top === 2) {
+    return (
+      <Pill jb="jb-red" title={t('top_level_2')}>
+        {t('top_strong_badge')}
+      </Pill>
+    );
+  }
   return (
-    <Pill jb={top === 3 ? 'jb-pink' : 'jb-yellow'} title={top === 3 ? t('top_level_3') : t('top_label')}>
+    <Pill jb="jb-yellow" title={t('top_level_1')}>
       {t('top_label')}
     </Pill>
   );
@@ -57,6 +72,61 @@ function DigestBadge({ level }: { level: number }) {
   );
 }
 
+/** 测试标签徽章（testStatus=1 已测可用 jb-green / =2 测试不可用 jb-red）；仅管理组可设置，全员可见 */
+function TestBadge({ status }: { status?: number }) {
+  const t = useT();
+  const s = Number(status);
+  if (s !== 1 && s !== 2) return null;
+  const ok = s === 1;
+  return (
+    <Pill jb={ok ? 'jb-green' : 'jb-red'} title={ok ? t('test_badge_ok') : t('test_badge_bad')}>
+      {ok ? t('test_badge_ok') : t('test_badge_bad')}
+    </Pill>
+  );
+}
+
+/** 圆形印章水印：测试状态（已测可用/测试不可用）或回复奖励，盖在列表标题行右侧，醒目且全员可见 */
+function SealStamp({ th }: { th: ThreadListItem }) {
+  const t = useT();
+  const test = Number(th.testStatus);
+  const gold = Number(th.replyGold);
+  if (test === 1) {
+    return (
+      <span className="seal-stamp seal-ok" title={t('seal_test_ok')}>
+        <span className="seal-stamp-line">{t('seal_test_ok')}</span>
+      </span>
+    );
+  }
+  if (test === 2) {
+    return (
+      <span className="seal-stamp seal-bad" title={t('seal_test_bad')}>
+        <span className="seal-stamp-line">{t('seal_test_bad')}</span>
+      </span>
+    );
+  }
+  if (gold > 0) {
+    return (
+      <span className="seal-stamp seal-gold" title={t('reply_gold_badge', { n: gold })}>
+        <span className="seal-stamp-line">{t('seal_reply_gold', { n: gold })}</span>
+      </span>
+    );
+  }
+  return null;
+}
+
+/** 回复奖励金币标记（奖励帖 replyGold>0）：金币图标 + 数字，悬停说明「回复即得 N 金币」 */
+function ReplyGoldMark({ gold }: { gold?: number }) {
+  const t = useT();
+  const n = Number(gold);
+  // Number(undefined)=NaN，而 NaN<=0 为 false，会让未开奖励的帖子误渲染「💰NaN」；必须用 >0 同时挡住 NaN/0/负数
+  if (!(n > 0)) return null;
+  return (
+    <span className="inline-flex shrink-0 items-center gap-0.5 text-xs" style={{ color: '#e8a317' }} title={t('reply_gold_badge', { n })}>
+      <Icon name="coins" className="size-3.5" /> {n}
+    </span>
+  );
+}
+
 /** 判断秒级时间戳是否为今天（本地日历日；用于 newThread 新帖徽章） */
 function isToday(sec: number): boolean {
   const d = new Date(sec * 1000);
@@ -71,6 +141,7 @@ function SubjectIcons({ th, seeCheck, unread }: { th: ThreadListItem; seeCheck: 
   return (
     <>
       <DigestBadge level={th.digest} />
+      <TestBadge status={th.testStatus} />
       {th.contentBuy > 0 && <Icon name="cart" className="size-3.5 shrink-0" style={{ color: 'gold' }} title={t('paid_thread')} />}
       {th.images > 0 && (
         <span className="inline-flex shrink-0 items-center gap-0.5 text-xs text-zh-grey" title={t('contains_images')}>
@@ -85,6 +156,7 @@ function SubjectIcons({ th, seeCheck, unread }: { th: ThreadListItem; seeCheck: 
       {seeCheck && th.ok === -2 && (
         <Icon name="recycle" className="size-3.5 shrink-0" style={{ color: 'lawngreen' }} title={t('recycled_thread')} />
       )}
+      <ReplyGoldMark gold={th.replyGold} />
       {unread && <Pill className="bg-destructive">{t('new_badge')}</Pill>}
       {light.newThread && isToday(th.createDate) && <Pill jb="jb-pink">{t('new_thread_badge')}</Pill>}
     </>
@@ -144,7 +216,9 @@ function ForumChip({ th, forum }: { th: ThreadListItem; forum?: ForumNode }) {
       ) : (
         <Icon name="folder" className="size-3.5 shrink-0" />
       )}
-      <span className="max-w-[8rem] truncate">{name}</span>
+      <span className="max-w-[8rem] truncate" style={forum?.nameColor ? { color: forum.nameColor } : undefined}>
+        {name}
+      </span>
     </Link>
   );
 }
@@ -236,7 +310,7 @@ function Row({
   const prefetch = () => threadPage?.preload?.();
   return (
     <li
-      className={cx('cursor-pointer border-b border-zh-line px-5 py-[0.7rem] last:border-b-0 hover:bg-zh-row-hover', className)}
+      className={cx('thread-row cursor-pointer border-b border-zh-line px-5 py-[0.7rem] last:border-b-0 hover:bg-zh-row-hover', className)}
       onMouseEnter={prefetch}
       onFocus={prefetch}
       onClick={(e) => {
@@ -325,8 +399,9 @@ export function ThreadList(props: {
                   <Link className="transition-colors hover:text-brand" to={`/user/${th.uid}`}>
                     {th.username}
                   </Link>
+                  <UserBadge badge={th.badge} size="xs" />
                   <span className="truncate">{fmtDate(th.createDate)}</span>
-                  {light.threadForumName && (
+                  {(light.threadForumName || th.top === 3) && (
                     <Link className="shrink-0 transition-colors hover:text-brand" to={`/forum/${th.fid}`}>
                       {t('forum_label')}
                     </Link>
@@ -335,15 +410,18 @@ export function ThreadList(props: {
                     <TopBadge top={th.top} />
                   </span>
                 </div>
-                <div className="mt-0.5 flex min-w-0 items-center gap-1.5">
+                <div className="thread-title-row mt-0.5 flex min-w-0 items-center gap-1.5">
                   <Link
-                    className="min-w-0 truncate text-sm font-bold text-foreground transition-colors hover:text-brand"
+                    className={cx('min-w-0 truncate text-sm font-bold transition-colors', th.digest > 0 ? 'text-[#d92b2b] hover:text-[#b01f1f] dark:text-[#ff6b6b] dark:hover:text-[#ff8f8f]' : 'text-foreground hover:text-brand')}
                     style={{ fontSize: `${light.threadSubjectSize}px` }}
                     to={`/thread/${th.tid}`}
                   >
-                    <Highlight text={th.subject} kw={props.highlightKw} />
+                    <Highlight text={plainTitle(th.subject)} kw={props.highlightKw} />
                   </Link>
                   <SubjectIcons th={th} seeCheck={seeCheck} unread={unread} />
+                  <span className="ml-auto flex shrink-0 items-center">
+                    <SealStamp th={th} />
+                  </span>
                 </div>
                 {brief && (
                   <p className="mt-1 break-all text-xs text-lt-grey">
@@ -369,17 +447,18 @@ export function ThreadList(props: {
                 </span>
               </Link>
               <div className="min-w-0 flex-1">
-                <div className="flex min-w-0 items-center gap-1.5">
+                <div className="thread-title-row flex min-w-0 items-center gap-1.5">
                   <Link
-                    className="min-w-0 truncate text-sm font-bold text-foreground transition-colors hover:text-brand"
+                    className={cx('min-w-0 truncate text-sm font-bold transition-colors', th.digest > 0 ? 'text-[#d92b2b] hover:text-[#b01f1f] dark:text-[#ff6b6b] dark:hover:text-[#ff8f8f]' : 'text-foreground hover:text-brand')}
                     style={{ fontSize: `${light.threadSubjectSize}px` }}
                     to={`/thread/${th.tid}`}
                   >
-                    <Highlight text={th.subject} kw={props.highlightKw} />
+                    <Highlight text={plainTitle(th.subject)} kw={props.highlightKw} />
                   </Link>
                   <SubjectIcons th={th} seeCheck={seeCheck} unread={unread} />
-                  <span className="ml-auto shrink-0">
+                  <span className="ml-auto flex shrink-0 items-center gap-1.5">
                     <TopBadge top={th.top} />
+                    <SealStamp th={th} />
                   </span>
                 </div>
                 <TagRow th={th} />
@@ -390,6 +469,7 @@ export function ThreadList(props: {
                   <Link className="shrink-0 transition-colors hover:text-brand" to={`/user/${th.uid}`}>
                     {th.username}
                   </Link>
+                  <UserBadge badge={th.badge} size="xs" />
                   {light.threadLastReply && th.lastuid > 0 && (
                     <span className="min-w-0 truncate">
                       {t('reply_at')} {th.lastusername} · {fmtDate(th.lastDate)}
@@ -416,26 +496,29 @@ export function ThreadList(props: {
             </Link>
             <div className="min-w-0 flex-1">
               {/* 首行：标题 + 状态图标 + 标签 + 新帖标记 + 置顶 */}
-              <div className="flex min-w-0 items-center gap-1.5">
+              <div className="thread-title-row flex min-w-0 items-center gap-1.5">
                 <Link
-                  className="min-w-0 truncate text-sm font-bold text-foreground transition-colors hover:text-brand"
+                  className={cx('min-w-0 truncate text-sm font-bold transition-colors', th.digest > 0 ? 'text-[#d92b2b] hover:text-[#b01f1f] dark:text-[#ff6b6b] dark:hover:text-[#ff8f8f]' : 'text-foreground hover:text-brand')}
                   style={{ fontSize: `${light.threadSubjectSize}px` }}
                   to={`/thread/${th.tid}`}
                 >
-                  <Highlight text={th.subject} kw={props.highlightKw} />
+                  <Highlight text={plainTitle(th.subject)} kw={props.highlightKw} />
                 </Link>
                 <SubjectIcons th={th} seeCheck={seeCheck} unread={unread} />
                 <TagItems th={th} />
-                <span className="ml-auto shrink-0">
+                <span className="ml-auto flex shrink-0 items-center gap-1.5">
                   <TopBadge top={th.top} />
+                  <SealStamp th={th} />
                 </span>
               </div>
               {/* 次行：版块 · 发布人 · 发布时间 · 最后回复 | 阅读/回复 */}
               <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-lt-grey">
-                {light.threadForumName && <ForumChip th={th} forum={forumMap.get(th.fid)} />}
+                {/* 全站置顶会出现在任意版块，必须标明它属于哪个版块，否则读者以为是本版帖子 */}
+                {(light.threadForumName || th.top === 3) && <ForumChip th={th} forum={forumMap.get(th.fid)} />}
                 <Link className="shrink-0 transition-colors hover:text-brand" to={`/user/${th.uid}`}>
                   {th.username}
                 </Link>
+                <UserBadge badge={th.badge} size="xs" />
                 <span className="shrink-0">{fmtDate(th.createDate)}</span>
                 {light.threadLastReply && th.lastuid > 0 && (
                   <span className="flex min-w-0 items-center gap-1">

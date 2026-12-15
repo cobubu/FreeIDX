@@ -145,6 +145,25 @@ export const getPointPaylog = (page = 1) =>
   apiGet<PageData<{ plid: number; tid: number; subject: string; uid: number; username: string; num: number; credit_type: number; paytime: number }>>(
     `/api/admin/points/paylog?page=${page}`,
   );
+/** 付费帖收入面板：近 N 天按币种汇总 + 收入 Top 帖 + 可选单帖明细 */
+export interface PayIncomeData {
+  days: number;
+  since: number;
+  sales: { credit_type: number; cnt: number; amount: number }[];
+  top: { tid: number; subject: string | null; credit_type: number; cnt: number; amount: number }[];
+  thread: {
+    tid: number;
+    subject: string;
+    uid: number;
+    content_buy: number;
+    content_buy_type: number;
+    total: { credit_type: number; cnt: number; amount: number }[];
+    orders: { uid: number; username: string | null; num: number; credit_type: number; paytime: number }[];
+  } | null;
+}
+export const getPayIncome = (days = 7, tid = 0) =>
+  apiGet<PayIncomeData>(`/api/admin/points/income?days=${days}${tid > 0 ? `&tid=${tid}` : ''}`);
+
 /** 可发收费帖组 */
 export const getPointSellGroups = () => apiGet<{ list: { gid: number; name: string; allowsell: number }[] }>('/api/admin/points/groups');
 export const putPointSellGroups = (gids: number[]) => apiSend<never>('PUT', '/api/admin/points/groups', { gids });
@@ -163,7 +182,7 @@ export const createUser = (input: { email: string; username: string; password: s
   apiSend<{ uid: number; gid: number }>('POST', '/api/admin/users', input);
 export const updateUser = (
   uid: number,
-  input: { email?: string; username?: string; gid?: number; password?: string; ok?: number },
+  input: { email?: string; username?: string; gid?: number; password?: string; ok?: number; title?: string },
 ) => apiSend<{ uid: number }>('PUT', `/api/admin/users/${uid}`, input);
 /** 硬删除并级联清理主题/帖子/附件；目标是 gid=1 时返回 code -3 '管理员不可删除' */
 export const deleteUser = (uid: number) => apiSend<{ uid: number }>('DELETE', `/api/admin/users/${uid}`);
@@ -404,3 +423,65 @@ export const setVUser = (input: { username: string; v: string }) =>
 export const getVSetting = () => apiGet<VFeeSetting>('/api/admin/v/setting');
 /** 保存收费参数（op=2）：count 为非负整数，0 = 申请免费 */
 export const putVSetting = (input: VFeeSetting) => apiSend<VFeeSetting>('PUT', '/api/admin/v/setting', input);
+
+/* ------------------------------------------------------------------
+ * 徽章系统（0042）：定义 CRUD + 用户派发/收回
+ * ------------------------------------------------------------------ */
+export interface AdminBadgeRow {
+  badgeId: number;
+  name: string;
+  icon: string;
+  color: string;
+  level: number;
+  needExp: number;
+  needGold: number;
+  description: string;
+  kind: 'exp' | 'gold' | 'manual';
+  isDefault: number;
+  sort: number;
+  enabled: number;
+  userCount: number;
+  createDate: number;
+}
+export interface AdminUserBadgeRow {
+  badgeId: number;
+  name: string;
+  icon: string;
+  color: string;
+  level: number;
+  description: string;
+  enabled: number;
+  source: string;
+  obtainDate: number;
+}
+export interface BadgeInput {
+  name: string;
+  icon?: string;
+  color?: string;
+  level?: number;
+  needExp?: number;
+  needGold?: number;
+  description?: string;
+  kind?: 'exp' | 'gold' | 'manual';
+  isDefault?: number;
+  sort?: number;
+  enabled?: number;
+}
+export const getBadges = () => apiGet<{ list: AdminBadgeRow[] }>('/api/admin/badges');
+export const createBadge = (input: BadgeInput) => apiSend<{ badgeId: number }>('POST', '/api/admin/badges', input);
+/** 徽章图标上传（base64 dataURL → R2 site/badge/，返回 /files/ 直链） */
+export const uploadBadgeIcon = (data: string) =>
+  apiSend<{ url: string }>('POST', '/api/admin/badges/upload-icon', { data });
+export const updateBadge = (id: number, input: Partial<BadgeInput>) =>
+  apiSend<{ badgeId: number }>('PUT', `/api/admin/badges/${id}`, input);
+export const deleteBadge = (id: number) => apiSend<{ badgeId: number }>('DELETE', `/api/admin/badges/${id}`);
+export const getUserBadges = (uid: number) =>
+  apiGet<{
+    user: { uid: number; username: string; gid: number; credits: number; golds: number };
+    defs: AdminBadgeRow[];
+    owned: AdminUserBadgeRow[];
+  }>(`/api/admin/users/${uid}/badges`);
+export const grantUserBadge = (uid: number, badgeId: number) =>
+  apiSend<{ granted: boolean }>('POST', `/api/admin/users/${uid}/badges`, { badgeId, action: 'grant' });
+export const revokeUserBadge = (uid: number, badgeId: number) =>
+  apiSend<{ granted: boolean }>('POST', `/api/admin/users/${uid}/badges`, { badgeId, action: 'revoke' });

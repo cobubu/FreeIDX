@@ -29,7 +29,7 @@ function baseRules(): SqlRule[] {
     { test: /SELECT uid FROM bbs_user WHERE email = \?/, first: null },
     { test: /SELECT uid FROM bbs_user WHERE username = \?/, first: null },
     { test: /INSERT INTO bbs_user \(gid,email,username/, first: { uid: 9 } },
-    { test: /SELECT uid,gid,username,avatar,threads,posts,credits,create_date,login_date,ok,v,avatar_auto,bgimg, email, create_ip, ban_scope, ban_until, ban_reason FROM bbs_user/, rows: () => [{ uid: 9, email: 'x@y.z', create_ip: 16909060 }] },
+    { test: /SELECT uid,gid,username,avatar,threads,posts,credits,create_date,login_date,ok,v,avatar_auto,bgimg,title, email, create_ip, ban_scope, ban_until, ban_reason FROM bbs_user/, rows: () => [{ uid: 9, email: 'x@y.z', create_ip: 16909060 }] },
     { test: /SELECT tid,fid FROM bbs_thread WHERE uid = \?/, rows: () => [{ tid: 101, fid: 1 }] },
     { test: /SELECT uid, COUNT\(\*\) AS c FROM bbs_post WHERE tid IN/, rows: () => [{ uid: 3, c: 2 }] },
     { test: /SELECT tid, COUNT\(\*\) AS c FROM bbs_post WHERE uid = \? AND isfirst = 0/, rows: () => [] },
@@ -110,6 +110,75 @@ describe('用户管理（T3-6）', () => {
     const enqueue = calls.find((c) => /REPLACE INTO bbs_kv/.test(c.sql) && String(c.params[0]) === 'seo:rename-pending');
     expect(enqueue).toBeTruthy();
     expect(JSON.parse(String(enqueue?.params[1] ?? '[]'))).toEqual([{ uid: 5, cursor: 0 }]);
+  });
+
+  it('PUT：称号剥换行 + 按码点截断 12 字（emoji 不被劈成半个代理对）', async () => {
+    const { env, calls } = makeEnv();
+    const raw = '元老\n👨‍👩‍👧 ' + '甲'.repeat(30);
+    const res = await app.request('/api/admin/users/5', { method: 'PUT', headers: wh(await token()), body: JSON.stringify({ title: raw }) }, env);
+    expect((await jsonOf(res)).code).toBe(Code.OK);
+    const upd = calls.find((c) => /UPDATE bbs_user SET title = \? WHERE uid = \?/.test(c.sql));
+    const val = String(upd?.params[0] ?? '');
+    // 换行被折成空格，单段长度按码点（[...str]）计 12（多称号以 | 分隔，单段上限 12）
+    expect(val).not.toMatch(/[\n\r]/);
+    expect([...val].length).toBeLessThanOrEqual(12);
+    // 不得出现孤立代理对（会被前台渲染成 �）
+    expect(val).toBe([...val].join(''));
+    expect(/[\uD800-\uDBFF]$/.test(val)).toBe(false);
+  });
+
+  it('PUT：多称号以 | 分隔（逗号/顿号/全角竖线当分隔符），每条 ≤12 字，去重保序', async () => {
+    const { env, calls } = makeEnv();
+    const raw = '站长、资源组，站长|' + '乙'.repeat(20) + '｜VIP';
+    const res = await app.request('/api/admin/users/5', { method: 'PUT', headers: wh(await token()), body: JSON.stringify({ title: raw }) }, env);
+    expect((await jsonOf(res)).code).toBe(Code.OK);
+    const upd = calls.find((c) => /UPDATE bbs_user SET title = \? WHERE uid = \?/.test(c.sql));
+    const val = String(upd?.params[0] ?? '');
+    const parts = val.split('|');
+    // 去重（重复的「站长」只留一份）+ 每段 12 字上限
+    expect(parts).toEqual(['站长', '资源组', '乙'.repeat(12), 'VIP']);
+  });
+
+  it('PUT：称号超过 20 段时截断到 20 段（数量上限）', async () => {
+    const { env, calls } = makeEnv();
+    const raw = Array.from({ length: 30 }, (_, i) => `T${i}`).join('|');
+    const res = await app.request('/api/admin/users/5', { method: 'PUT', headers: wh(await token()), body: JSON.stringify({ title: raw }) }, env);
+    expect((await jsonOf(res)).code).toBe(Code.OK);
+    const upd = calls.find((c) => /UPDATE bbs_user SET title = \? WHERE uid = \?/.test(c.sql));
+    expect(String(upd?.params[0] ?? '').split('|')).toHaveLength(20);
+  });
+
+  it('PUT：唯一管理员降级 → NO_PERMISSION（防后台永久锁死）', async () => {
+    const rs = baseRules();
+    // 目标用户 uid=9 当前是管理员（gid=1）
+    rs.find((r) => r.test.source.startsWith('SELECT uid,gid,email,username,ok FROM bbs_user'))!.first = {
+      uid: 9,
+      gid: 1,
+      email: 'old@x.c',
+      username: 'oldname',
+      ok: 1,
+    };
+    // 具体规则必须排在计数规则（SELECT COUNT(*) AS c FROM bbs_user）之前
+    rs.unshift({ test: /SELECT COUNT\(\*\) AS c FROM bbs_user WHERE gid = \? AND uid <> \?/, first: { c: 0 } });
+    const { env, calls } = makeEnv(rs);
+    const res = await app.request('/api/admin/users/9', { method: 'PUT', headers: wh(await token()), body: JSON.stringify({ gid: 101 }) }, env);
+    expect((await jsonOf(res)).code).toBe(Code.NO_PERMISSION);
+    expect(calls.some((c) => /UPDATE bbs_user SET/.test(c.sql))).toBe(false);
+  });
+
+  it('PUT：还有另一名管理员时允许降级', async () => {
+    const rs = baseRules();
+    rs.find((r) => r.test.source.startsWith('SELECT uid,gid,email,username,ok FROM bbs_user'))!.first = {
+      uid: 9,
+      gid: 1,
+      email: 'old@x.c',
+      username: 'oldname',
+      ok: 1,
+    };
+    rs.unshift({ test: /SELECT COUNT\(\*\) AS c FROM bbs_user WHERE gid = \? AND uid <> \?/, first: { c: 1 } });
+    const { env } = makeEnv(rs);
+    const res = await app.request('/api/admin/users/9', { method: 'PUT', headers: wh(await token()), body: JSON.stringify({ gid: 101 }) }, env);
+    expect((await jsonOf(res)).code).toBe(Code.OK);
   });
 
   it('PUT：无变化字段 → VALIDATION_ERROR', async () => {

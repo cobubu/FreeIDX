@@ -11,9 +11,9 @@
 --   pnpm --filter @freeidx/api db:apply && pnpm --filter @freeidx/api db:schema:dump
 -- 并把 migrations/ 与 schema.sql 一起提交。
 --
--- 对象统计：36 表 / 79 索引
+-- 对象统计：41 表 / 85 索引
 
--- ===== 表（36）=====
+-- ===== 表（41）=====
 CREATE TABLE bbs_ad_slot (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   position TEXT NOT NULL DEFAULT '',
@@ -52,7 +52,34 @@ CREATE TABLE bbs_attach (
   golds INTEGER NOT NULL DEFAULT 0,
   rmbs INTEGER NOT NULL DEFAULT 0,
   isimage INTEGER NOT NULL DEFAULT 0,
-  status INTEGER NOT NULL DEFAULT 0
+  status INTEGER NOT NULL DEFAULT 0,
+  reply_hide INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE bbs_attach_purchase (
+  aid INTEGER NOT NULL,
+  uid INTEGER NOT NULL,
+  credit_type INTEGER NOT NULL DEFAULT 1,
+  price INTEGER NOT NULL DEFAULT 0,
+  create_date INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (aid, uid)
+);
+DELETE FROM sqlite_sequence;
+
+CREATE TABLE bbs_badge (
+  badge_id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL DEFAULT '',
+  icon TEXT NOT NULL DEFAULT '',
+  color TEXT NOT NULL DEFAULT '#f59e0b',
+  level INTEGER NOT NULL DEFAULT 1,
+  need_exp INTEGER NOT NULL DEFAULT 0,
+  description TEXT NOT NULL DEFAULT '',
+  kind TEXT NOT NULL DEFAULT 'manual',
+  is_default INTEGER NOT NULL DEFAULT 0,
+  sort INTEGER NOT NULL DEFAULT 0,
+  enabled INTEGER NOT NULL DEFAULT 1,
+  create_date INTEGER NOT NULL DEFAULT 0,
+  need_gold INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE bbs_cache (
@@ -137,7 +164,9 @@ CREATE TABLE bbs_forum (
   announcement_i18n TEXT NOT NULL DEFAULT '',
   seo_title_i18n TEXT NOT NULL DEFAULT '',
   seo_keywords_i18n TEXT NOT NULL DEFAULT '',
-  icon_show INTEGER NOT NULL DEFAULT 1
+  icon_show INTEGER NOT NULL DEFAULT 1,
+  name_color TEXT NOT NULL DEFAULT '',
+  show_locked INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE bbs_forum_access (
@@ -316,11 +345,19 @@ CREATE TABLE bbs_queue (
   PRIMARY KEY (queueid, v)
 );
 
+CREATE TABLE bbs_reply_gold_log (
+  tid INTEGER NOT NULL,
+  uid INTEGER NOT NULL,
+  pid INTEGER NOT NULL,
+  gold INTEGER NOT NULL DEFAULT 0,
+  create_date INTEGER NOT NULL,
+  PRIMARY KEY (tid, uid)
+);
+
 CREATE TABLE bbs_runtime (
   k TEXT PRIMARY KEY,
   v INTEGER NOT NULL DEFAULT 0
 );
-DELETE FROM sqlite_sequence;
 
 CREATE TABLE bbs_session (
   sid TEXT PRIMARY KEY,
@@ -372,7 +409,20 @@ CREATE TABLE bbs_thread (
   tags TEXT NOT NULL DEFAULT '',
   image_urls TEXT NOT NULL DEFAULT '',
   summary TEXT NOT NULL DEFAULT '',
-  lang TEXT NOT NULL DEFAULT ''
+  lang TEXT NOT NULL DEFAULT '',
+  digest_until INTEGER NOT NULL DEFAULT 0,
+  test_status INTEGER NOT NULL DEFAULT 0,
+  reply_gold INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE bbs_thread_reward (
+  reward_id INTEGER PRIMARY KEY AUTOINCREMENT,
+  tid INTEGER NOT NULL,
+  uid INTEGER NOT NULL,
+  author_uid INTEGER NOT NULL,
+  gold INTEGER NOT NULL DEFAULT 0,
+  note TEXT NOT NULL DEFAULT '',
+  create_date INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE bbs_thread_top (
@@ -416,7 +466,17 @@ CREATE TABLE bbs_user (
   ban_until INTEGER NOT NULL DEFAULT 0,
   ban_reason TEXT NOT NULL DEFAULT '',
   ban_at INTEGER NOT NULL DEFAULT 0,
-  ban_by INTEGER NOT NULL DEFAULT 0
+  ban_by INTEGER NOT NULL DEFAULT 0,
+  title TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE bbs_user_badge (
+  uid INTEGER NOT NULL,
+  badge_id INTEGER NOT NULL,
+  level INTEGER NOT NULL DEFAULT 0,
+  source TEXT NOT NULL DEFAULT 'admin',
+  obtain_date INTEGER NOT NULL,
+  PRIMARY KEY (uid, badge_id)
 );
 
 CREATE TABLE bbs_user_ban (
@@ -467,12 +527,14 @@ CREATE TABLE bbs_vip_plan (
   gid INTEGER NOT NULL DEFAULT 0
 );
 
--- ===== 索引（79）=====
+-- ===== 索引（85）=====
 CREATE INDEX bbs_ad_slot_position ON bbs_ad_slot (position, enabled, sort);
 
 CREATE INDEX bbs_announcement_isshow ON bbs_announcement (isshow, aid);
 
 CREATE INDEX bbs_attach_pid ON bbs_attach (pid);
+
+CREATE INDEX bbs_attach_purchase_uid ON bbs_attach_purchase (uid);
 
 CREATE INDEX bbs_attach_status_date ON bbs_attach (status, create_date);
 
@@ -564,6 +626,8 @@ CREATE INDEX bbs_post_uid ON bbs_post (uid);
 
 CREATE INDEX bbs_queue_expiry ON bbs_queue (expiry);
 
+CREATE INDEX bbs_reply_gold_log_uid ON bbs_reply_gold_log (uid);
+
 CREATE INDEX bbs_session_fid ON bbs_session (fid);
 
 CREATE INDEX bbs_session_last_date ON bbs_session (last_date);
@@ -591,6 +655,10 @@ CREATE INDEX bbs_thread_top_fid_top ON bbs_thread_top (fid, top);
 CREATE INDEX bbs_thread_top_top_tid ON bbs_thread_top (top, tid);
 
 CREATE INDEX bbs_thread_uid ON bbs_thread (uid);
+
+CREATE INDEX bbs_user_badge_badge ON bbs_user_badge (badge_id);
+
+CREATE INDEX bbs_user_badge_uid ON bbs_user_badge (uid);
 
 CREATE INDEX bbs_user_ban_uid ON bbs_user_ban (uid, create_date DESC);
 
@@ -625,3 +693,7 @@ CREATE INDEX bbs_v_apply_nonce ON bbs_v_apply (uid, nonce);
 CREATE INDEX bbs_v_apply_status ON bbs_v_apply (status, create_time);
 
 CREATE INDEX idx_card_redeemed_order ON bbs_card(redeemed_order_no);
+
+CREATE INDEX idx_thread_reward_tid ON bbs_thread_reward (tid);
+
+CREATE INDEX idx_thread_reward_uid ON bbs_thread_reward (uid);

@@ -6,10 +6,11 @@
  */
 import { Fragment, useEffect, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode } from 'react';
 import { Link } from 'react-router';
-import type { ForumNode } from '@freeidx/shared';
+import type { BadgeProgress, BadgeView, ForumNode, MedalProgress } from '@freeidx/shared';
 import { Icon, type IconName } from './icons';
 import { Avatar } from './Avatar';
 import { Skeleton } from './Skeleton';
+import { UserBadge, BadgeIcon, MedalCard } from './Badge';
 import { useForumName, useT } from '../lib/i18n';
 import { useAuthModal } from '../store/authModal';
 import { useAuth } from '../store/auth';
@@ -339,8 +340,16 @@ function SideNav({ items, ariaLabel, divider = true }: { items: SideNavItem[]; a
             <Icon name="folder" className="size-[18px]" />
           </span>
         ))}
-      {/* 版块名多语言：俄语/德语等较长时换行显示，break-words 兜底超长单词 */}
-      {!collapsed && <span className="min-w-0 flex-1 break-words">{fname(f)}</span>}
+      {/* 版块名多语言：俄语/德语等较长时换行显示，break-words 兜底超长单词；
+          0038：后台给版块配的名称颜色只作用在文字上（图标/底色不受影响） */}
+      {!collapsed && (
+        <span className="min-w-0 flex-1 break-words" style={f.nameColor ? { color: f.nameColor } : undefined}>
+          {fname(f)}
+        </span>
+      )}
+      {/* 0039：无读权限但后台允许显示入口的版块 —— 只多一个小锁，不改成不可点，
+          点进去由版块页给出「仅会员可见」提示（比这里灰掉更容易让人去了解会员） */}
+      {f.locked === 1 && <Icon name="lock" className="size-3.5 shrink-0 text-zh-grey" aria-hidden="true" />}
     </Link>
   );
   return (
@@ -597,14 +606,55 @@ export function QuickHelpCard({ uid }: { uid: number }) {
 }
 
 /** 登录态侧栏用户卡（80px 背景图 bg-0.webp + 上移 25px 白边头像 + 组徽章 + 等级进度 + 数据行） */
+/**
+ * 自定义称号徽章（后台用户编辑页设置，公开接口下发）。
+ * 与「组名」徽章区分：组名是蓝底白字（bg-brand/info），称号用暖金描边 +
+ * 浅金底，视觉层级更轻，不会盖过用户名/UID；空串不渲染任何节点（零残留）。
+ */
+/** 称号拆段：后台多称号以 `|` 分隔存储（单值旧数据原样兼容） */
+export function splitTitles(text?: string): string[] {
+  return (text ?? '')
+    .split('|')
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+/** 称号徽章：支持多称号（每人可由管理员派发多个，逐个渲染成独立徽章） */
+export function TitleBadge({ text, className = '' }: { text?: string; className?: string }) {
+  const list = splitTitles(text);
+  if (list.length === 0) return null;
+  const one =
+    'inline-flex max-w-full items-center rounded-full border border-[#e6c483] bg-[rgba(230,180,80,0.14)] px-2 py-0.5 text-[12px] leading-none font-medium text-[#a97516] dark:border-[#8a6a25] dark:bg-[rgba(240,198,116,0.16)] dark:text-[#f0c674]';
+  if (list.length === 1) {
+    return (
+      <span className={`${one} ${className}`} title={list[0]}>
+        <span className="truncate">{list[0]}</span>
+      </span>
+    );
+  }
+  return (
+    <span className={`inline-flex max-w-full flex-wrap items-center justify-center gap-1 ${className}`}>
+      {list.map((v) => (
+        <span key={v} className={one} title={v}>
+          <span className="truncate">{v}</span>
+        </span>
+      ))}
+    </span>
+  );
+}
+
 export function UserSideCard(props: {
-  me: { uid: number; username: string; avatar: number; gid: number; threads: number; posts: number; credits: number; following: number; followers: number };
+  me: { uid: number; username: string; avatar: number; gid: number; threads: number; posts: number; credits: number; golds: number; following: number; followers: number; title?: string; badges?: BadgeView[]; topBadge?: BadgeView | null; badgeProgress?: BadgeProgress; medals?: BadgeView[]; topMedal?: BadgeView | null; medalProgress?: MedalProgress };
   groupName: string;
   progress: number;
 }) {
   const { me } = props;
   const pct = Math.max(0, Math.min(100, props.progress));
   const t = useT();
+  // 经验→下一档徽章进度（bootstrap me 下发；无徽章进度时回退旧的用户组进度条）
+  const bp = me.badgeProgress;
+  const expPct = bp?.next ? Math.max(2, Math.min(100, Math.round((bp.currentExp / bp.next.needExp) * 100))) : 100;
+  const barColor = me.topBadge?.color || '#409EFF';
   return (
     <section className="zh-card mb-4 overflow-hidden">
       {/* .index-siteInfo-bg：80px 背景图（bg-0.webp，cover/center） */}
@@ -623,15 +673,99 @@ export function UserSideCard(props: {
               {props.groupName}
             </span>
           )}
-          {/* 等级行：iconpark v{gid} 精灵图简化为蓝字 v{gid} 徽章 */}
-          <div className="mt-1.5 flex items-center gap-1 text-xs">
-            <span className="font-semibold text-ink-soft">{t('level_label')}</span>
-            <span className="rounded bg-[rgba(41,151,247,0.1)] px-1.5 py-0.5 text-[11px] font-medium leading-none text-brand">
-              v{me.gid}
-            </span>
+          <TitleBadge text={me.title} className="mt-1" />
+          {/* 徽章区：当前最高档徽章以大图标+名称+档位醒目展示，多枚时下方横排；无徽章回退 v{gid} */}
+          {me.topBadge ? (
+            <div className="mt-2 w-full">
+              <div
+                className="flex items-center justify-center gap-2.5 rounded-xl border px-3 py-2"
+                style={{
+                  borderColor: `${me.topBadge.color}59`,
+                  background: `linear-gradient(135deg, ${me.topBadge.color}22, ${me.topBadge.color}08)`,
+                  boxShadow: `0 0 16px ${me.topBadge.color}26 inset`,
+                }}
+              >
+                <span
+                  className="grid size-11 shrink-0 place-items-center rounded-full bg-card/80"
+                  style={{ boxShadow: `0 0 14px ${me.topBadge.color}66` }}
+                >
+                  <BadgeIcon icon={me.topBadge.icon} size={30} />
+                </span>
+                <span className="min-w-0 text-left">
+                  <span className="flex items-center gap-1.5">
+                    <b className="truncate text-[13px] font-bold" style={{ color: me.topBadge.color }}>
+                      {me.topBadge.name}
+                    </b>
+                    <span
+                      className="shrink-0 rounded px-1 py-px text-[10px] font-bold leading-tight text-white"
+                      style={{ backgroundColor: me.topBadge.color }}
+                    >
+                      Lv.{me.topBadge.level}
+                    </span>
+                  </span>
+                  <span className="mt-0.5 block truncate text-[10px] text-muted-foreground">
+                    {me.topBadge.description || t('badge_current')}
+                  </span>
+                </span>
+              </div>
+              {me.badges && me.badges.filter((b) => b.kind !== 'gold').length > 1 && (
+                <div className="mt-1.5 flex flex-wrap items-center justify-center gap-1">
+                  {me.badges.filter((b) => b.kind !== 'gold').slice(0, 6).map((b) => (
+                    <UserBadge key={b.badgeId} badge={b} size="xs" />
+                  ))}
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="mt-1.5 flex min-h-[22px] items-center justify-center">
+              <span className="rounded bg-[rgba(41,151,247,0.1)] px-1.5 py-0.5 text-[11px] font-medium leading-none text-brand">
+                v{me.gid}
+              </span>
+            </div>
+          )}
+          {/* 军职勋章（金币链）：当前最高勋章大卡 + 下一级金币进度，多枚时下方横排 */}
+          <MedalCard medal={me.topMedal} progress={me.medalProgress} />
+          {me.medals && me.medals.length > 1 && (
+            <div className="mt-1.5 flex flex-wrap items-center justify-center gap-1">
+              {me.medals.slice(0, 6).map((m) => (
+                <UserBadge key={m.badgeId} badge={m} size="xs" />
+              ))}
+            </div>
+          )}
+          {/* 金币 / 积分两格：手机端首页此前看不到金币数值，桌面端一并补齐，两端一致 */}
+          <div className="mt-2 grid w-full grid-cols-2 gap-1.5">
+            <div className="flex items-center justify-center gap-1 rounded-md bg-zh-stat-bg px-1.5 py-2">
+              <Icon name="gem" className="size-3.5 shrink-0 text-brand" />
+              <span className="text-[11px] text-muted-foreground">{t('credits_gold')}</span>
+              <b className="text-[13px] font-semibold tabular-nums text-foreground">{me.golds ?? 0}</b>
+            </div>
+            <div className="flex items-center justify-center gap-1 rounded-md bg-zh-stat-bg px-1.5 py-2">
+              <Icon name="flask" className="size-3.5 shrink-0 text-brand" />
+              <span className="text-[11px] text-muted-foreground">{t('credits_label')}</span>
+              <b className="text-[13px] font-semibold tabular-nums text-foreground">{me.credits ?? 0}</b>
+            </div>
           </div>
-          <div className="mt-2 h-2.5 w-full overflow-hidden rounded-full bg-[#e9ecef]">
-            <div className="zh-progress-bar h-full rounded-full bg-brand" style={{ width: `${pct}%` }} />
+          {/* 经验成长进度：当前经验 + 距下一档徽章差值；满级显示已满级 */}
+          <div className="mt-2 w-full">
+            <div className="mb-1 flex items-center justify-between gap-1 text-[11px] text-muted-foreground">
+              <span className="tabular-nums">
+                {t('credits_label')} {me.credits ?? 0}
+              </span>
+              {bp?.next ? (
+                <span className="flex min-w-0 items-center gap-1">
+                  <UserBadge badge={{ ...bp.next, source: 'exp', obtainDate: 0 }} size="xs" />
+                  <span className="truncate">{t('badge_next_hint', { n: bp.needExp, name: bp.next.name })}</span>
+                </span>
+              ) : (
+                <span>{t('badge_max_level')}</span>
+              )}
+            </div>
+            <div className="h-2.5 w-full overflow-hidden rounded-full bg-[#e9ecef]">
+              <div
+                className="zh-progress-bar h-full rounded-full bg-brand"
+                style={{ width: `${bp ? expPct : pct}%`, backgroundColor: bp ? barColor : undefined }}
+              />
+            </div>
           </div>
           {/* 四格统计：主题/帖子/关注/粉丝 */}
           <div className="mt-3 grid w-full grid-cols-4 gap-1.5">

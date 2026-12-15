@@ -8,7 +8,9 @@ import { ApiError, apiGet, modThreads } from '../../../lib/api';
 import { idParam, posInt } from '../../../lib/params';
 import { useForumName, useLocalizedName, useT } from '../../../lib/i18n';
 import { NotFoundPage } from './NotFoundPage';
+import { ForumLockedPage } from './ForumLockedPage';
 import { Pagination } from '../../../components/Pagination';
+import { plainTitle } from '../../../components/Highlight';
 import { ThreadList, type ThreadPageData } from '../../../components/ThreadList';
 import { ThreadListSkeleton } from '../../../components/ThreadListSkeleton';
 import { ContentLangBar } from '../../../components/ContentLangBar';
@@ -119,19 +121,31 @@ export function ForumPage() {
   const node = forumlist.find((f) => f.fid === fid);
   const forum = { ...node, ...q.data?.forum };
   const name = fname({ name: forum.name ?? '', nameI18n: forum.nameI18n });
+  /* 0038：后台给版块配的名称颜色（#rrggbb）；未配置返回 undefined = 走主题默认色 */
+  const colorOf = (f?: { nameColor?: string }): { color: string } | undefined =>
+    f?.nameColor ? { color: f.nameColor } : undefined;
   const brief = localized(forum.brief ?? '', forum.briefI18n);
   const announcement = localized(forum.announcement ?? '', forum.announcementI18n);
   const mods = parseModuids(forum.moduids);
   /* 置顶主题：列表首页已并入 top（服务端 threadListHandler），取前 5 条展示 */
   const topList = (q.data?.list ?? []).filter((x) => x.top > 0).slice(0, 5);
   /** 版主可见批量操作条（前端近似口径：gid 1/2 恒可；gid 3/4 需在版块 moduids——组 allowtop 位由服务端逐条判定兜底） */
+  /* 精华有效期天数（后台「积分设置」可改，缺省 30/15/7）：批量下拉里直接标出，避免“设了多久”无处可查 */
+  const siteSetting = useAuth((st) => st.setting);
+  const digestDays: [number, number, number] = [
+    Number(siteSetting?.digestDays1 ?? 30),
+    Number(siteSetting?.digestDays2 ?? 15),
+    Number(siteSetting?.digestDays3 ?? 7),
+  ];
+
   const isMod =
     !!me &&
     (me.gid === GroupId.ADMIN ||
       me.gid === GroupId.SUPER_MOD ||
       ([3, 4].includes(me.gid) && mods.includes(me.uid)));
 
-  /** 执行批量动作（'open' 是 close+value=0 的 UI 别名；服务端逐条鉴权，部分失败返回实际执行数） */
+  /** 执行批量动作（'open' 是 close+value=0 的 UI 别名；'undigest' 是 digest+value=0 的别名；
+   *  'top:2'/'digest:3' 形式把级别编进选择值。服务端逐条鉴权，部分失败返回实际执行数） */
   const runBatch = async () => {
     setBatchErr('');
     if (!batchAction || !sel.size) return;
@@ -140,19 +154,30 @@ export function ForumPage() {
       setBatchErr(t('select_target_forum'));
       return;
     }
+    const [act, lv] = batchAction.split(':');
+    const level = lv !== undefined ? Number(lv) : 0;
     setBatchBusy(true);
     try {
       const r = await modThreads({
         tids: [...sel],
-        action: batchAction === 'open' ? 'close' : (batchAction as 'top' | 'untop' | 'digest' | 'close' | 'delete' | 'move'),
+        action:
+          act === 'open'
+            ? 'close'
+            : act === 'undigest'
+              ? 'digest'
+              : (act as 'top' | 'untop' | 'digest' | 'close' | 'delete' | 'move'),
         value:
-          batchAction === 'move'
+          act === 'move'
             ? moveFid
-            : batchAction === 'top' || batchAction === 'digest' || batchAction === 'close'
-              ? 1
-              : batchAction === 'open'
+            : act === 'top' || act === 'digest'
+              ? level
+              : act === 'undigest'
                 ? 0
-                : undefined,
+                : act === 'close'
+                  ? 1
+                  : act === 'open'
+                    ? 0
+                    : undefined,
       });
       window.alert(t('batch_done_notice', { count: r.count }));
       setSel(new Set());
@@ -175,6 +200,21 @@ export function ForumPage() {
 
   /* 404 页：版块不存在（后端 NOT_FOUND）→ 整页 404 替代错误行；其余错误原样展示 */
   if (q.isError && q.error instanceof ApiError && q.error.code === Code.NOT_FOUND) return <NotFoundPage />;
+  /* 0039「看得到、进不去」：该版块在版块树里是锁定入口（locked=1），请求被 allowread 拒绝时
+     渲染解释页（会员/权限说明），而不是甩一行红字错误 —— 这里也不依赖 q.data，用树里的名称/图标 */
+  if (node?.locked === 1 && q.isError && q.error instanceof ApiError && q.error.code === Code.NO_PERMISSION) {
+    return (
+      <>
+        <TwoCol left={<HomeSideNav />} aside={null}>
+          <ForumLockedPage
+            name={fname({ name: node.name ?? '', nameI18n: node.nameI18n })}
+            iconUrl={node.iconUrl}
+            color={node.nameColor}
+          />
+        </TwoCol>
+      </>
+    );
+  }
 
   return (
     <>
@@ -199,7 +239,7 @@ export function ForumPage() {
                       <Icon name="folder" className="size-5 text-zh-grey" />
                     </span>
                   )}
-                  <span className="min-w-0 truncate font-medium">{name}</span>
+                  <span className="min-w-0 truncate font-medium" style={colorOf(forum)}>{name}</span>
                 </div>
                 <div className="mt-2 text-xs leading-[2] text-zh-grey">{brief || t('no_brief_yet')}</div>
                 <ForumStats forum={forum} />
@@ -234,7 +274,7 @@ export function ForumPage() {
               </span>
             )}
             <div className="min-w-0 flex-1">
-              <h5 className="text-base font-medium">{name}</h5>
+              <h5 className="text-base font-medium" style={colorOf(forum)}>{name}</h5>
               <div className="mt-3 flex flex-wrap gap-x-3 gap-y-2 text-xs">
                 <span>
                   <span className="text-lt-grey">{t('thread_count_label')}</span>
@@ -278,7 +318,7 @@ export function ForumPage() {
                       className="flex items-center gap-1.5 py-1 text-sm text-foreground transition-colors hover:text-brand"
                     >
                       <Icon name="top" className="size-3.5 shrink-0 text-brand" />
-                      <span className="min-w-0 truncate">{th.subject}</span>
+                      <span className="min-w-0 truncate">{plainTitle(th.subject)}</span>
                     </Link>
                   </li>
                 ))}
@@ -381,9 +421,16 @@ export function ForumPage() {
                 aria-label={t('batch_action_label')}
               >
                 <option value="">{t('select_action')}</option>
-                <option value="top">{t('mod_top')}</option>
+                {/* 置顶 / 精华的级别直接列在这里：此前级别藏在第二个下拉里，展开主下拉看不到任何「本版/全站」
+                    选项，被当成「不能选择」。全站置顶仅管理组可见（服务端同样忽略越权）。 */}
+                <option value="top:1">{t('batch_top_1')}</option>
+                <option value="top:2">{t('batch_top_2')}</option>
+                {(me?.gid === GroupId.ADMIN || me?.gid === GroupId.SUPER_MOD) && <option value="top:3">{t('batch_top_3')}</option>}
                 <option value="untop">{t('mod_untop')}</option>
-                <option value="digest">{t('mod_digest')}</option>
+                <option value="digest:1">{t('batch_digest_1', { days: digestDays[0] })}</option>
+                <option value="digest:2">{t('batch_digest_2', { days: digestDays[1] })}</option>
+                <option value="digest:3">{t('batch_digest_3', { days: digestDays[2] })}</option>
+                <option value="undigest">{t('batch_undigest')}</option>
                 <option value="close">{t('mod_close_reply')}</option>
                 <option value="open">{t('mod_reopen')}</option>
                 <option value="move">{t('mod_move_to')}</option>

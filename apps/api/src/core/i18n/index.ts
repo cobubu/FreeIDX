@@ -30,6 +30,21 @@ export const L = (a: string, b: string, c: string, d: string, e: string, f: stri
 });
 
 export const API_MESSAGES: Record<string, MsgDict> = {
+  /* ---------------- 内容占位（落库文案，不属于接口 envelope） ---------------- */
+  'post.paidSummaryNote': M(
+    '（付费内容，购买后可见）',
+    '（付費內容，購買後可見）',
+    '(Paid content, visible after purchase)',
+    '(Платный контент, доступен после покупки)',
+    '(เนื้อหาที่ต้องชำระเงิน จะแสดงหลังซื้อ)',
+    '(Kostenpflichtiger Inhalt, nach dem Kauf sichtbar)',
+    '（有料コンテンツ。購入後に表示されます）',
+    '(유료 콘텐츠, 구매 후 표시됩니다)',
+    '(Contenido de pago, visible tras la compra)',
+    '(Contenu payant, visible après achat)',
+  ),
+
+
   /* ---------------- 通用 ---------------- */
   'common.serverError': M('服务器错误', '伺服器錯誤', 'Server error', 'Ошибка сервера', 'ข้อผิดพลาดของเซิร์ฟเวอร์', 'Serverfehler', 'サーバーエラー', '서버 오류', 'Error del servidor', 'Erreur du serveur'),
   'common.systemBusy': M('系统繁忙，请稍后再试', '系統繁忙，請稍後再試', 'System busy, please try again later', 'Система занята, попробуйте позже', 'ระบบไม่พร้อม กรุณาลองใหม่ภายหลัง', 'System ausgelastet, bitte später erneut versuchen', 'システムが混雑しています。しばらくしてからお試しください', '시스템이 혼잡합니다. 잠시 후 다시 시도해 주세요', 'Sistema ocupado, inténtalo de nuevo más tarde', 'Système occupé, réessayez plus tard'),
@@ -158,6 +173,7 @@ export const API_MESSAGES: Record<string, MsgDict> = {
   'write.doctypeUnsupported': M('不支持的文档类型', '不支援的文件類型', 'Unsupported doctype', 'Неподдерживаемый тип документа', 'ไม่รองรับประเภทเอกสารนี้', 'Nicht unterstützter Doctype', '未対応のドキュメント形式です', '지원하지 않는 문서 형식입니다', 'Tipo de documento no admitido', 'Type de document non pris en charge'),
   'write.postCreateFailed': M('创建帖子失败', '建立帖子失敗', 'Failed to create post', 'Не удалось создать сообщение', 'สร้างโพสต์ไม่สำเร็จ', 'Beitrag erstellen fehlgeschlagen', '投稿の作成に失敗しました', '게시글 생성 실패', 'Fallo al crear la publicación', 'Échec de création du message'),
   'write.threadCreateFailed': M('创建主题失败', '建立主題失敗', 'Failed to create thread', 'Не удалось создать тему', 'สร้างกระทู้ไม่สำเร็จ', 'Beitrag erstellen fehlgeschlagen', 'スレッドの作成に失敗しました', '스레드 생성 실패', 'Fallo al crear el tema', 'Échec de création du sujet'),
+  'write.tooFast': M('操作太快，请 {n} 秒后再试', '操作太快，請 {n} 秒後再試', 'Too fast — please try again in {n}s', 'Слишком часто — повторите через {n} с', 'เร็วเกินไป กรุณาลองใหม่ใน {n} วินาที', 'Zu schnell — bitte in {n}s erneut versuchen', '{n} 秒後に再試行してください', '{n}초 후에 다시 시도해 주세요', 'Demasiado rápido — inténtalo en {n}s', 'Trop rapide — réessayez dans {n} s'),
   'write.replyFailed': M('回帖失败', '回覆失敗', 'Failed to reply', 'Не удалось ответить', 'ตอบกลับไม่สำเร็จ', 'Antworten fehlgeschlagen', '返信に失敗しました', '답글 실패', 'Fallo al responder', 'Échec de la réponse'),
   'write.threadCreated': M('主题创建成功', '主題建立成功', 'Thread created', 'Тема создана', 'สร้างกระทู้สำเร็จ', 'Beitrag erstellt', 'スレッドを作成しました', '스레드가 생성되었습니다', 'Tema creado', 'Sujet créé'),
   'write.replyDone': M('回帖成功', '回覆成功', 'Reply posted', 'Ответ отправлен', 'ตอบกลับสำเร็จ', 'Antwort gesendet', '返信しました', '답글이 등록되었습니다', 'Respuesta publicada', 'Réponse publiée'),
@@ -190,7 +206,8 @@ export const API_MESSAGES: Record<string, MsgDict> = {
   'attach.fileNotFound': M('附件文件不存在', '附件檔案不存在', 'Attachment file not found', 'Файл вложения не найден', 'ไม่พบไฟล์แนบ', 'Anhangsdatei nicht gefunden', '添付ファイルが見つかりません', '첨부 파일이 없습니다', 'Archivo adjunto no encontrado', 'Fichier joint introuvable'),
   'attach.downloadDenied': M('您无权下载此附件', '您無權下載此附件', 'No permission to download this attachment', 'Нет прав на скачивание этого вложения', 'คุณไม่มีสิทธิ์ดาวน์โหลดไฟล์แนบนี้', 'Keine Berechtigung für diesen Download', 'この添付ファイルをダウンロードする権限がありません', '이 첨부파일을 받을 권한이 없습니다', 'Sin permiso para descargar este adjunto', 'Pas de droit de télécharger cette pièce jointe'),
   'attach.loginForDownload': M('请先登录后再下载付费附件', '請先登入後再下載付費附件', 'Log in first to download paid attachments', 'Войдите, чтобы скачивать платные вложения', 'กรุณาเข้าสู่ระบบก่อนดาวน์โหลดไฟล์แนบแบบเสียเงิน', 'Zum Download kostenpflichtiger Anhänge bitte anmelden', '有料添付のダウンロードにはログインが必要です', '유료 첨부파일을 받으려면 먼저 로그인하세요', 'Inicia sesión para descargar adjuntos de pago', 'Connectez-vous pour télécharger les pièces jointes payantes'),
-  'attach.insufficientForAttach': M('积分不足，下载此附件需 {price} 积分', '積分不足，下載此附件需 {price} 積分', 'Not enough credits; this attachment costs {price}', 'Недостаточно кредитов; нужно {price}', 'คะแนนไม่พอ ไฟล์นี้ต้องใช้ {price} คะแนน', 'Nicht genug Credits; dieser Anhang kostet {price}', 'ポイント不足です。この添付には{price}が必要です', '포인트가 부족합니다. 이 첨부파일은 {price}포인트가 필요합니다', 'Créditos insuficientes; este adjunto cuesta {price}', 'Crédits insuffisants ; cette pièce jointe coûte {price}'),
+  'attach.replyRequired': M('该附件需回复本帖后才能查看或下载', '該附件需回覆本帖後才能檢視或下載', 'Reply to this thread to view or download this attachment', 'Ответьте в этой теме, чтобы просмотреть или скачать вложение', 'ต้องตอบกระทู้นี้ก่อนจึงจะดูหรือดาวน์โหลดไฟล์แนบได้', 'Antworte in diesem Thema, um den Anhang anzusehen oder herunterzuladen', 'この添付ファイルを表示・ダウンロードするには、このスレッドに返信してください', '이 첨부파일을 보거나 다운로드하려면 이 스레드에 답글을 남겨주세요', 'Responde en este tema para ver o descargar este adjunto', 'Répondez dans ce sujet pour voir ou télécharger cette pièce jointe'),
+  'attach.insufficientForAttach': M('余额不足，下载此附件需 {price} {currency}', '餘額不足，下載此附件需 {price} {currency}', 'Insufficient balance; this attachment costs {price} {currency}', 'Недостаточно средств; этот вложение стоит {price} {currency}', 'ยอดเงินไม่เพียงพอ ไฟล์แนบนี้ต้องใช้ {price} {currency}', 'Nicht genug Guthaben; dieser Anhang kostet {price} {currency}', '残高不足です。この添付には {price} {currency} が必要です', '잔액이 부족합니다. 이 첨부파일은 {price} {currency}이(가) 필요합니다', 'Saldo insuficiente; este adjunto cuesta {price} {currency}', 'Solde insuffisant ; cette pièce jointe coûte {price} {currency}'),
   'attach.groupDownloadDenied': M('您所在的用户组无权下载该附件', '您所在的使用者組無權下載該附件', 'Your group cannot download this attachment', 'Ваша группа не может скачивать вложения', 'กลุ่มของคุณไม่มีสิทธิ์ดาวน์โหลดไฟล์แนบนี้', 'Deine Gruppe darf diesen Anhang nicht herunterladen', 'あなたのグループにはこの添付のダウンロード権限がありません', '소속 그룹은 이 첨부파일을 받을 수 없습니다', 'Tu grupo no puede descargar este adjunto', 'Votre groupe ne peut pas télécharger cette pièce jointe'),
 
   /* ---------------- 通知（消息系统 + 模板） ---------------- */
@@ -216,12 +233,16 @@ export const API_MESSAGES: Record<string, MsgDict> = {
   'notice.modMoveSuffix': M(' 到 {forum}', ' 到 {forum}', ' to {forum}', ' в {forum}', ' ไปที่ {forum}', ' nach {forum}', '：移動先 {forum}', ' → {forum}', ' a {forum}', ' vers {forum}'),
   'notice.forumWrap': M('【{name}】', '【{name}】', '[{name}]', '[{name}]', '[{name}]', '[{name}]', '【{name}】', '[{name}]', '[{name}]', '[{name}]'),
   'notice.modTop1': M('板块置顶', '板塊置頂', 'pinned in board', 'закрепил в разделе', 'ปักหมุดในบอร์ด', 'im Board gepinnt', '板内ピン留め', '게시판 고정', 'fijado en el foro', 'épinglé dans le forum'),
+  'notice.modTop2': M('本版强置顶', '本版強置頂', 'highlighted at top of board', 'закрепил с выделением в разделе', 'ปักหมุดเด่นในบอร์ด', 'im Board hervorgehoben', '板内強調ピン留め', '게시판 강조 고정', 'destacado en el foro', 'mis en avant dans le forum'),
   'notice.modTop3': M('全站置顶', '全站置頂', 'pinned globally', 'закрепил на сайте', 'ปักหมุดทั้งไซต์', 'global gepinnt', '全サイトピン留め', '전체 고정', 'fijado globalmente', 'épinglé globalement'),
   'notice.modTop0': M('取消置顶', '取消置頂', 'unpinned', 'открепил', 'เลิกปักหมุด', 'Anpinnung aufgehoben', 'ピン留め解除', '고정 해제', 'desfijado', 'désépinglé'),
   'notice.modClose1': M('关闭处理', '關閉處理', 'closed', 'закрыл', 'ปิดกระทู้', 'geschlossen', 'クローズ', '닫음', 'cerrado', 'fermé'),
   'notice.modClose0': M('重新开启', '重新開啟', 'reopened', 'переоткрыл', 'เปิดใหม่', 'wieder geöffnet', '再オープン', '다시 열음', 'reabierto', 'rouvert'),
   'notice.modMove': M('移动处理', '移動處理', 'moved', 'перенёс', 'ย้ายกระทู้', 'verschoben', '移動', '이동함', 'movido', 'déplacé'),
   'notice.modDelete': M('删除处理', '刪除處理', 'deleted', 'удалил', 'ลบกระทู้', 'gelöscht', '削除', '삭제함', 'eliminado', 'supprimé'),
+  'notice.modTestOk': M('标记为「已测可用」', '標記為「已測可用」', 'marked as “tested & working”', 'отметил как «проверено, работает»', 'ทำเครื่องหมายว่า «ทดสอบแล้วใช้งานได้»', 'als „getestet & funktionsfähig“ markiert', '「検証済み・動作確認」に設定', '「테스트 완료·정상」으로 표시', 'marcó como «probado y funciona»', 'marqué comme « testé et fonctionnel »'),
+  'notice.modTestBad': M('标记为「测试不可用」', '標記為「測試不可用」', 'marked as “test failed”', 'отметил как «не работает»', 'ทำเครื่องหมายว่า «ทดสอบแล้วใช้ไม่ได้»', 'als „Test fehlgeschlagen“ markiert', '「テスト失敗」に設定', '「테스트 실패」로 표시', 'marcó como «prueba fallida»', 'marqué comme « test échoué »'),
+  'notice.modTestClear': M('取消测试标签', '取消測試標籤', 'cleared the test label', 'снял тестовую метку', 'ลบป้ายกำกับการทดสอบ', 'Testkennzeichnung entfernt', '検証ラベルを解除', '테스트 라벨 해제', 'eliminó la etiqueta de prueba', 'a retiré le label de test'),
   'notice.modOther': M('处理', '處理', 'processed', 'обработал', 'ดำเนินการ', 'verarbeitet', '処理', '처리', 'procesado', 'traité'),
 
   /* ---------------- 积分/交易（tt_credits） ---------------- */
@@ -237,6 +258,7 @@ export const API_MESSAGES: Record<string, MsgDict> = {
   'credits.paidSuccess': M('付费成功', '付費成功', 'Payment successful', 'Оплата прошла', 'ชำระเงินสำเร็จ', 'Zahlung erfolgreich', '購入しました', '결제 성공', 'Pago realizado', 'Paiement réussi'),
   'credits.threadNotPaid': M('该主题无需付费', '該主題無需付費', 'This thread does not require payment', 'Эта тема не требует оплаты', 'กระทู้นี้ไม่ต้องชำระเงิน', 'Dieser Beitrag ist kostenlos', 'このスレッドは有料ではありません', '이 스레드는 유료가 아닙니다', 'Este tema no requiere pago', 'Ce sujet ne nécessite aucun paiement'),
   'credits.insufficientWithType': M('您的{credit}不足，无法执行此操作!', '您的{credit}不足，無法執行此操作!', 'Not enough {credit} for this action!', 'Недостаточно {credit} для этой операции!', '{credit}ไม่เพียงพอ ทำรายการไม่ได้!', 'Nicht genug {credit} für diese Aktion!', '{credit}が不足しているため実行できません！', '{credit}이(가) 부족하여 실행할 수 없습니다!', '¡{credit} insuficiente para esta acción!', '{credit} insuffisant pour cette action !'),
+  'credits.payShortfall': M('当前{credit}{balance}，本贴需 {price}，还差 {short}。可通过每日签到、发帖或回帖获取。', '目前{credit}{balance}，本貼需 {price}，還差 {short}。可透過每日簽到、發文或回覆取得。', 'You have {balance} {credit}; this thread costs {price}, short by {short}. Earn more by daily check-in, posting or replying.', 'У вас {balance} {credit}; нужно {price}, не хватает {short}. Можно получить за вход, темы и ответы.', 'คุณมี {credit} {balance} กระทู้นี้ต้องใช้ {price} ขาดอีก {short} รับเพิ่มได้จากการเช็คอิน โพสต์ หรือตอบกลับ', 'Du hast {balance} {credit}; benötigt {price}, es fehlen {short}. Mehr durch Check-in, Beiträge oder Antworten.', '現在の{credit}は{balance}、このスレッドには{price}必要で{short}不足しています。毎日チェックイン・投稿・返信で獲得できます。', '{credit} 잔액 {balance}, 이 스레드 {price} 필요, {short} 부족합니다. 매일 출석·글쓰기·댓글로 획득할 수 있습니다.', 'Tienes {balance} {credit}; este tema cuesta {price}, faltan {short}. Consíguelos con check-in diario, publicando o respondiendo.', 'Vous avez {balance} {credit} ; ce sujet coûte {price}, il manque {short}. Gagnez-en par check-in, publication ou réponse.'),
   'credits.insufficient': M('您的积分不足，无法执行此操作!', '您的積分不足，無法執行此操作!', 'Not enough credits for this action!', 'Недостаточно кредитов!', 'คะแนนไม่เพียงพอ ทำรายการไม่ได้!', 'Nicht genug Credits!', 'ポイントが不足しているため実行できません！', '포인트가 부족하여 실행할 수 없습니다!', '¡Créditos insuficientes!', 'Crédits insuffisants !'),
   'credits.exchangeRateLimited': M('每10分钟只能兑换一次，您兑换过于频繁！', '每10分鐘只能兌換一次，您兌換過於頻繁！', 'One exchange per 10 minutes; too frequent', 'Один обмен в 10 минут; слишком часто', 'แลกเปลี่ยนได้ทุก 10 นาที คุณทำถี่เกินไป!', 'Ein Umtausch pro 10 Minuten; zu häufig', '10分ごとに1回のみ交換できます。頻繁すぎます！', '10분마다 한 번만 교환할 수 있습니다. 너무 잦습니다!', 'Un canje cada 10 minutos; demasiado frecuente', 'Un échange toutes les 10 minutes ; trop fréquent'),
   'credits.exchangeDisabled': M('未开启该兑换方式', '未開啟該兌換方式', 'This exchange method is disabled', 'Этот способ обмена отключён', 'ปิดใช้งานวิธีแลกเปลี่ยนนี้', 'Diese Umtauschart ist deaktiviert', 'この交換方法は無効です', '이 교환 방식은 비활성화되었습니다', 'Este método de canje está desactivado', 'Cette méthode d’échange est désactivée'),
@@ -313,6 +335,9 @@ export const API_MESSAGES: Record<string, MsgDict> = {
   'mod.selectThreads': M('请选择主题', '請選擇主題', 'Select threads', 'Выберите темы', 'กรุณาเลือกกระทู้', 'Beiträge wählen', 'スレッドを選択してください', '스레드를 선택하세요', 'Selecciona temas', 'Sélectionnez des sujets'),
   'mod.noPermOrNothing': M('无可用版务权限或无可操作主题', '無可用版務權限或無可操作主題', 'No moderation rights or actionable threads', 'Нет прав модерации или тем для действий', 'ไม่มีสิทธิ์กิจกรรมกระทู้หรือไม่มีกระทู้ที่จัดการได้', 'Keine Moderationsrechte oder Beiträge', 'モデレート権限または対象スレッドがありません', '판정 권한이 없거나 대상 스레드가 없습니다', 'Sin derechos de moderación o temas', 'Aucun droit de modération ni sujet éligible'),
   'mod.done': M('操作完成', '操作完成', 'Done', 'Готово', 'ดำเนินการเสร็จ', 'Abgeschlossen', '操作を完了しました', '작업 완료', 'Operación completada', 'Opération terminée'),
+  'mod.rewardAmountInvalid': M('奖励金币数无效（须为 1-10000 的整数）', '獎勵金幣數無效（須為 1-10000 的整數）', 'Invalid reward amount (an integer from 1 to 10000)', 'Неверная сумма награды (целое от 1 до 10000)', 'จำนวนเหรียญรางวัลไม่ถูกต้อง (จำนวนเต็ม 1 ถึง 10000)', 'Ungültiger Goldbetrag (ganze Zahl von 1 bis 10000)', '報酬ゴールドが不正（1〜10000の整数）', '보상 골드가 유효하지 않습니다(1~10000 정수)', 'Cantidad de oro no válida (entero de 1 a 10000)', "Montant d'or invalide (entier de 1 à 10000)"),
+  'mod.rewardDone': M('金币奖励已发放', '金幣獎勵已發放', 'Gold reward granted', 'Награда золотом выдана', 'มอบเหรียญทองแล้ว', 'Goldbelohnung gewährt', 'ゴールド報酬を付与しました', '골드 보상이 지급되었습니다', 'Recompensa de oro entregada', 'Récompense en or accordée'),
+  'mod.rewardNotice': M('管理员奖励你 {amount} 金币，主题《{subject}》', '管理員獎勵你 {amount} 金幣，主題《{subject}》', 'An admin rewarded you {amount} gold for “{subject}”', 'Администратор наградил вас {amount} золота за «{subject}»', 'ผู้ดูแลให้รางวัล {amount} เหรียญสำหรับ «{subject}»', 'Ein Admin hat dir {amount} Gold für „{subject}“ verliehen', '管理人が「{subject}」で{amount}ゴールドを付与しました', '관리자가 “{subject}”에서 골드 {amount}개를 보상했습니다', 'Un administrador te recompensó con {amount} oro por «{subject}»', "Un administrateur t'a accordé {amount} or pour « {subject} »"),
   'mod.deleteUserDenied': M('无删除用户权限', '無刪除使用者權限', 'No user-delete permission', 'Нет прав на удаление пользователей', 'ไม่มีสิทธิ์ลบผู้ใช้', 'Keine Rechte zum Löschen von Benutzern', 'ユーザー削除権限がありません', '사용자 삭제 권한이 없습니다', 'Sin permiso para eliminar usuarios', 'Pas de droit de suppression d’utilisateur'),
   'mod.cannotDeleteAdmin': M('不能删除管理组用户', '不能刪除管理組使用者', 'Cannot delete staff users', 'Нельзя удалять администраторов', 'ลบผู้ใช้กลุ่มจัดการไม่ได้', 'Administratoren können nicht gelöscht werden', '管理グループのユーザーは削除できません', '관리 그룹 사용자는 삭제할 수 없습니다', 'No se puede eliminar al staff', 'Impossible de supprimer un staff'),
   'check.fetchFailed': M('拉取信息失败！', '取得資訊失敗！', 'Failed to load info!', 'Не удалось получить данные!', 'โหลดข้อมูลไม่สำเร็จ!', 'Laden fehlgeschlagen!', '情報の取得に失敗しました！', '정보를 가져오지 못했습니다!', '¡Fallo al obtener datos!', 'Échec du chargement !'),
@@ -393,6 +418,10 @@ export const API_MESSAGES: Record<string, MsgDict> = {
   'admin.okInvalid': M('ok 仅支持 0（待审）/ -1（未通过）', 'ok 僅支援 0（待審）/ -1（未通過）', 'ok must be 0 (pending) or -1 (rejected)', 'ok — только 0 (на проверке) или -1 (отклонено)', 'ok รองรับเฉพาะ 0 (รอตรวจ) / -1 (ไม่ผ่าน)', 'ok nur 0 (anstehend) / -1 (abgelehnt)', 'okは0（審査中）/ -1（却下）のみ指定可能', 'ok은 0(대기) 또는 -1(미승인)만 가능', 'ok debe ser 0 (pendiente) o -1 (rechazado)', 'ok doit être 0 (en attente) ou -1 (rejeté)'),
   'admin.truncated': M('清空成功！', '清空成功！', 'Emptied!', 'Очищено!', 'ล้างสำเร็จ!', 'Geleert!', '空にしました！', '비웠습니다!', '¡Vaciado!', 'Vidé !'),
   'admin.uidInvalid': M('uid 无效', 'uid 無效', 'Invalid uid', 'Неверный uid', 'uid ไม่ถูกต้อง', 'Ungültige uid', 'uidが不正です', 'uid가 잘못되었습니다', 'uid inválido', 'uid invalide'),
+  'admin.badgeNameRequired': M('徽章名称不能为空', '徽章名稱不能為空', 'Badge name is required', 'Название значка обязательно', 'ต้องระบุชื่อป้าย', 'Badgename erforderlich', 'バッジ名は必須です', '배지 이름은 필수입니다', 'El nombre de la insignia es obligatorio', 'Le nom du badge est requis'),
+  'admin.badgeNotFound': M('徽章不存在', '徽章不存在', 'Badge not found', 'Значок не найден', 'ไม่พบป้าย', 'Badge nicht gefunden', 'バッジが見つかりません', '배지를 찾을 수 없습니다', 'Insignia no encontrada', 'Badge introuvable'),
+  'admin.badgeGranted': M('徽章已派发', '徽章已派發', 'Badge granted', 'Значок выдан', 'มอบป้ายแล้ว', 'Badge vergeben', 'バッジを付与しました', '배지를 지급했습니다', 'Insignia otorgada', 'Badge attribué'),
+  'admin.badgeAlreadyOwned': M('该用户已拥有此徽章', '該使用者已擁有此徽章', 'User already owns this badge', 'У пользователя уже есть этот значок', 'ผู้ใช้มีป้ายนี้แล้ว', 'Benutzer besitzt dieses Badge bereits', 'このバッジを既に所持しています', '이미 이 배지를 보유하고 있습니다', 'El usuario ya tiene esta insignia', "L'utilisateur possède déjà ce badge"),
   'admin.changeInvalid': M('变动值需为非零整数', '變動值需為非零整數', 'Change must be a non-zero integer', 'Изменение — ненулевое целое', 'จำนวนเปลี่ยนแปลงต้องเป็นจำนวนเต็มไม่เป็นศูนย์', 'Änderung muss nichtnull Ganzzahl sein', '変動値は0以外の整数で指定', '변동값은 0이 아닌 정수여야 합니다', 'El cambio debe ser entero distinto de cero', 'La variation doit être un entier non nul'),
   'admin.adjusted': M('调整成功', '調整成功', 'Adjusted', 'Скорректировано', 'ปรับสำเร็จ', 'Angepasst', '調整しました', '조정되었습니다', 'Ajustado', 'Ajusté'),
   'admin.adjustSkipped': M('调整未生效（重复提交被幂等跳过）', '調整未生效（重複提交被冪等跳過）', 'No change (duplicate submit skipped)', 'Без изменений (повтор пропущен)', 'ไม่มีการเปลี่ยนแปลง (ข้ามคำขอซ้ำ)', 'Keine Änderung (Duplikat übersprungen)', '変更なし（重複送信は冪等スキップ）', '변경 없음(중복 제출은 멱등 처리로 건너뜀)', 'Sin cambio (duplicado omitido)', 'Aucun changement (doublon ignoré)'),
@@ -411,6 +440,7 @@ export const API_MESSAGES: Record<string, MsgDict> = {
   'admin.gidInvalid': M('用户组 ID 无效', '使用者組 ID 無效', 'Invalid group ID', 'Неверный ID группы', 'GID ไม่ถูกต้อง', 'Ungültige Gruppen-ID', 'グループIDが無効です', '그룹 ID가 잘못되었습니다', 'ID de grupo inválido', 'ID de groupe invalide'),
   'admin.systemGroupProtected': M('系统保留用户组不可删除', '系統保留使用者組不可刪除', 'System groups cannot be deleted', 'Системные группы удалять нельзя', 'ห้ามลบกลุ่มระบบ', 'Systemgruppen können nicht gelöscht werden', 'システム予約グループは削除できません', '시스템 예약 그룹은 삭제할 수 없습니다', 'Los grupos del sistema no se pueden eliminar', 'Les groupes système ne peuvent pas être supprimés'),
   'admin.groupInvalid': M('用户组无效', '使用者組無效', 'Invalid group', 'Неверная группа', 'กลุ่มไม่ถูกต้อง', 'Ungültige Gruppe', 'グループが不正です', '그룹이 잘못되었습니다', 'Grupo inválido', 'Groupe invalide'),
+  'admin.lastAdminProtected': M('这是最后一名管理员，不能降为普通用户组（请先把其他人设为管理员）', '這是最後一名管理員，不能降為一般使用者組（請先將其他人設為管理員）', 'This is the last admin account and cannot be demoted (promote another admin first)', 'Это последний администратор — понизить нельзя (сначала назначьте другого администратора)', 'นี่คือผู้ดูแลคนสุดท้าย ไม่สามารถลดระดับได้ (ตั้งผู้ดูแลคนอื่นก่อน)', 'Dies ist der letzte Administrator und kann nicht herabgestuft werden (zuerst einen weiteren Administrator anlegen)', '最後の管理者のため降格できません（先に別の管理者を設定してください）', '마지막 관리자이므로 강등할 수 없습니다 (먼저 다른 관리자를 지정하세요)', 'Es el último administrador y no se puede degradar (asigna antes otro administrador)', 'C’est le dernier administrateur : impossible de le rétrograder (désignez d’abord un autre admin)'),
   'admin.createFailed': M('创建失败', '建立失敗', 'Failed to create', 'Не удалось создать', 'สร้างไม่สำเร็จ', 'Erstellen fehlgeschlagen', '作成に失敗しました', '생성 실패', 'Fallo al crear', 'Échec de la création'),
   'admin.okStatusInvalid': M('审核状态需为 1（通过）/ 0（待审核）/ -1（未通过）', '審核狀態需為 1（通過）/ 0（待審核）/ -1（未通過）', 'ok must be 1 (approved) / 0 (pending) / -1 (rejected)', 'ok — 1 (одобрено) / 0 (на проверке) / -1 (отклонено)', 'ok ต้องเป็น 1 (ผ่าน) / 0 (รอตรวจ) / -1 (ไม่ผ่าน)', 'ok muss 1 / 0 / -1 sein', 'okは1（承認）/0（審査中）/ -1（却下）で指定', 'ok은 1(승인)/0(대기)/-1(미승인)이어야 합니다', 'ok debe ser 1 / 0 / -1', 'ok doit être 1 / 0 / -1'),
   'admin.adminUndeletable': M('管理员不可删除', '管理員不可刪除', 'Admins cannot be deleted', 'Администратора удалить нельзя', 'ห้ามลบผู้ดูแล', 'Administratoren können nicht gelöscht werden', '管理者は削除できません', '관리자는 삭제할 수 없습니다', 'Los admins no se pueden eliminar', 'Les admins ne peuvent pas être supprimés'),
@@ -459,6 +489,13 @@ export const API_MESSAGES: Record<string, MsgDict> = {
 export type ApiT = (key: ApiKey, params?: Record<string, string | number>) => string;
 
 /** 缺省翻译器（zh-cn）：核心纯函数可选参数与 handleError 兜底用 */
+
+/** 付费摘要占位文案（落库用，非 envelope）：默认 zh-cn；读取层若需按读者语言出提示，可再传 lang */
+export function paidSummaryNote(lang: string = 'zh-cn'): string {
+  const e = API_MESSAGES['post.paidSummaryNote'];
+  return e?.[lang as Locale] ?? e?.['zh-cn'] ?? '';
+}
+
 export const t0: ApiT = (key, params) => translate(key, 'zh-cn', params);
 
 function translate(key: ApiKey, lang: string, params?: Record<string, string | number>): string {

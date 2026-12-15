@@ -3,13 +3,16 @@ import { Link } from 'react-router';
 import type { PostItem } from '@freeidx/shared';
 import { fmtDate, fmtIp } from '../lib/api';
 import { useT } from '../lib/i18n';
+import { renderHideHtml } from '../lib/restricted-html';
 import { useLight } from '../store/theme';
 import { AttachRows } from './AttachRows';
 import { Avatar } from './Avatar';
 import { Icon } from './icons';
 import { VBadge } from './VBadge';
+import { UserBadge } from './Badge';
 import type { ComposerChange } from './Composer';
 import { LazyComposer } from './ComposerAsync';
+import { PostBody } from './PostBody';
 
 /** 楼层操作图标（右侧灰图标，hover 变蓝） */
 const action =
@@ -38,8 +41,17 @@ export function PostCard(props: {
   likeBusy?: boolean;
   /** 楼层快捷 @ 提及（thread_quick_at）：存在即渲染 @ 钮，点击回填快捷回复框 */
   onQuickAt?: (post: PostItem) => void;
+  /** 回复可见：作者/已回复者为 true（true 时渲染隐藏段内容，false 渲染「回复后可见」提示） */
+  hiddenVisible?: boolean;
+  /** 整帖收费且当前用户未购：回帖附件区不渲染下载行，改为购买入口（服务端 gate 同样拦截） */
+  attachLocked?: boolean;
+  /** 点击附件锁定条的「购买」按钮（由详情页打开付费弹窗） */
+  onPay?: () => void;
 }) {
   const p = props.post;
+  const hiddenVisible = props.hiddenVisible === true;
+  const attachLocked = props.attachLocked === true;
+  const onPay = props.onPay;
   const t = useT();
   const light = useLight();
   const [editing, setEditing] = useState(false);
@@ -154,6 +166,7 @@ export function PostCard(props: {
             <Link className="text-sm font-bold text-lt-grey transition-colors hover:text-brand" to={`/user/${p.uid}`}>
               {p.username}
             </Link>
+            <UserBadge badge={p.badge} size="xs" />
             {!light.postShowTime && <span className="text-lt-grey">{fmtDate(p.createDate)}</span>}
             {p.userip !== undefined && <span title={t('ip_visible_tip')}>IP {fmtIp(p.userip)}</span>}
             {/* 楼层号（.floor-parent.badge.badge-secondary：#909399 底白字胶囊；热门回复卡 floor=0 不显示） */}
@@ -219,7 +232,9 @@ export function PostCard(props: {
         {editing ? (
           <div className="mt-2">
             <LazyComposer
-              initialHtml={p.message ?? ''}
+              initialHtml={p.doctype === 2 ? '' : (p.message ?? '')}
+              initialMarkdown={p.doctype === 2 ? (p.message ?? '') : ''}
+              initialDoctype={p.doctype}
               submitLabel={t('save')}
               busy={busy}
               onSubmit={(c) => void saveEdit(c)}
@@ -228,14 +243,34 @@ export function PostCard(props: {
             {err && <p className="mt-2 text-xs text-destructive">{err}</p>}
           </div>
         ) : (
-          <div className="post-body mt-1 break-words text-sm leading-[1.7]" dangerouslySetInnerHTML={{ __html: p.messageFmt }} />
+          <PostBody
+            className="post-body mt-1 break-words text-sm leading-[1.7]"
+            html={renderHideHtml(p.messageFmt, {
+              visible: hiddenVisible,
+              title: t('hide_locked_title'),
+              btn: t('hide_locked_btn'),
+            })}
+          />
         )}
 
-        {p.attaches && p.attaches.length > 0 && (
-          <div className="mt-3 rounded-[4px] border border-zh-line p-2 text-xs">
-            <AttachRows attaches={p.attaches} />
-          </div>
-        )}
+        {((p.attaches && p.attaches.length > 0) || (p.lockedAttachCount ?? 0) > 0) ? (
+          attachLocked ? (
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-[4px] border border-zh-line bg-[rgba(230,162,60,0.14)] px-3 py-2 text-xs text-[#a4681a]">
+              <span>{t('attach_buy_required')}</span>
+              <button
+                type="button"
+                className="rounded-[4px] bg-[#e6a23c] px-3 py-1.5 text-white transition-colors hover:bg-[#d4941f]"
+                onClick={onPay}
+              >
+                {t('pay')}
+              </button>
+            </div>
+          ) : (
+            <div className="mt-3 rounded-[4px] border border-zh-line p-2 text-xs">
+              <AttachRows attaches={p.attaches ?? []} lockedCount={p.lockedAttachCount ?? 0} />
+            </div>
+          )
+        ) : null}
         {/* 楼层操作区（post_func_position=1：正文/附件块之后右对齐） */}
         {light.postFuncPosition === 1 && <div className="mt-1.5 flex justify-end">{actions}</div>}
         {/* 楼层页脚信息（thread_footer_info，仅楼主楼层；whitespace-pre-line 保留换行） */}

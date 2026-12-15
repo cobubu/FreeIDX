@@ -32,12 +32,20 @@ const EDITABLE: readonly string[] = [
   'forum_orderby',
   'update_views_on',
   'upload_max_size',
+  /* 防灌水频率闸（秒，0=关闭）：发帖间隔 / 回帖间隔 / 同主题连续回帖间隔 */
+  'post_interval',
+  'reply_interval',
+  'reply_same_interval',
   'lang',
   'admin_lang',
   /* 积分奖励三键（本项目新增「积分」后台页；grantForPost 读 creditThread/Reply/DailyFirst） */
   'credit_thread',
   'credit_reply',
   'credit_daily_first',
+  /* 精华有效期（天）：一级/二级/三级 */
+  'digest_days_1',
+  'digest_days_2',
+  'digest_days_3',
   /* 内容审核两开关（tt_check：注册审核 user_check / 回收站 recycle；矩阵在 admin/check 模块单独保存） */
   'user_check',
   'recycle',
@@ -67,7 +75,18 @@ const I18N_KEYS = new Set([
 ]);
 
 /** 非负整数键（积分奖励值，0=关闭） */
-const INT_KEYS = new Set(['credit_thread', 'credit_reply', 'credit_daily_first', 'content_lang']);
+const INT_KEYS = new Set([
+  'credit_thread',
+  'credit_reply',
+  'credit_daily_first',
+  'digest_days_1',
+  'digest_days_2',
+  'digest_days_3',
+  'content_lang',
+  'post_interval',
+  'reply_interval',
+  'reply_same_interval',
+]);
 const BOOL_KEYS = new Set([
   'user_create_on',
   'user_create_email_on',

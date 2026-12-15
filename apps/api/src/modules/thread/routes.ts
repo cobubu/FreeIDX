@@ -13,6 +13,7 @@ import { Code, PageSize, normalizeContentLang, normForumNameI18n, normNameI18n, 
 import { AppError, ok } from '../../middleware/envelope';
 import type { D1b, Stmt } from '../../core/db';
 import type { Cache } from '../../core/cache';
+import { ensureUsersTopBadges, type BadgeView } from '../../core/badge';
 import { lightPlugin } from '../../extensions/light';
 import {
   THREAD_LIST_COLS,
@@ -34,10 +35,11 @@ import {
 import type { AccessCtx } from '../../core/access';
 import { loadForumlist, loadGrouplist, loadSetting, loadViewer, makeAccessCtx } from '../../core/loaders';
 import { canSeeUnapproved, hasSeeCheck } from '../../core/check';
+import { hasPayBlock, needsPurchase } from './paid';
 import { loadExtConfig } from '../../core/ext-store';
 import { isEnabled, loadExtensionsState } from '../../core/extensions/registry';
 import { IDX_EXT_ID, IDX_MANIFEST } from '../../extensions/legacy-extensions';
-import { core, highlight, intParam, orderCol, totalPageOf, avatarAutoOf, redactPaidBlocks, type ReadEnv } from '../shared';
+import { applyHideVisibility, core, highlight, intParam, orderCol, totalPageOf, avatarAutoOf, redactHideBlocks, redactPaidBlocks, redactPaidPlain, type ReadEnv } from '../shared';
 
 interface ThreadRow {
   tid: number;
@@ -71,6 +73,10 @@ interface ThreadRow {
   summary?: string;
   /** 内容语言（zh/en/ja/ko/ru/th/de/fr/es/other；空串 = 未指定，不参与语言过滤） */
   lang?: string;
+  /** 测试标签：0=无 1=已测可用 2=测试不可用 */
+  test_status?: number;
+  /** 回复奖励金币：0=普通帖 >0=奖励帖 */
+  reply_gold?: number;
 }
 
 interface ThreadDetailRow extends ThreadRow {
@@ -99,6 +105,7 @@ interface PostRow {
 interface AttachRow {
   aid: number;
   pid: number;
+  uid: number;
   orgfilename: string;
   filesize: number;
   isimage: number;
@@ -106,7 +113,7 @@ interface AttachRow {
   height: number;
   downloads: number;
   create_date: number;
-  credits: number;
+  reply_hide: number;
 }
 
 const now = () => Math.floor(Date.now() / 1000);
@@ -116,36 +123,51 @@ const now = () => Math.floor(Date.now() / 1000);
 interface AuthorExtras {
   uv: string;
   avatarAuto: string;
+  badge: BadgeView | null;
 }
 
 async function fetchUserExtrasMap(db: D1b, uids: number[]): Promise<Map<number, AuthorExtras>> {
   const uniq = [...new Set(uids.map(Number).filter((u) => u > 0))];
   if (!uniq.length) return new Map();
+  // 作者 V 头衔/预设头像/经验一次 IN 查出；徽章批量复用 credits，避免再发一次 bbs_user 补查
   const r = await db
-    .prepare<{ uid: number; v: string; avatar: number; avatar_auto: string }>(
-      `SELECT uid,v,avatar,avatar_auto FROM bbs_user WHERE uid IN (${uniq.map(() => '?').join(',')})`,
+    .prepare<{ uid: number; v: string; avatar: number; avatar_auto: string; credits: number }>(
+      `SELECT uid,v,avatar,avatar_auto,credits FROM bbs_user WHERE uid IN (${uniq.map(() => '?').join(',')})`,
     )
     .bind(...uniq)
     .all();
+  const creditMap = new Map(r.results.map((u) => [Number(u.uid), Number(u.credits) || 0]));
+  const badgeMap = await ensureUsersTopBadges(
+    db,
+    uniq.map((uid) => ({ uid, credits: creditMap.get(uid) ?? 0 })),
+  );
   return new Map(
     r.results.map((u) => [
       Number(u.uid),
-      { uv: String(u.v ?? '0'), avatarAuto: avatarAutoOf(Number(u.avatar), u.avatar_auto) },
+      {
+        uv: String(u.v ?? '0'),
+        avatarAuto: avatarAutoOf(Number(u.avatar), u.avatar_auto),
+        badge: badgeMap.get(Number(u.uid)) ?? null,
+      },
     ]),
   );
 }
 
-/** 仅激活者随行下发字段（uv 认证头衔 / avatar_auto 预设头像），未激活不占带宽 */
-function attachAuthorExtras<T extends ThreadListItem>(item: T, extra?: AuthorExtras): T {
+/** 仅激活者随行下发字段（uv 认证头衔 / avatar_auto 预设头像 / badge 最高徽章），未激活不占带宽 */
+function attachAuthorExtras<T extends ThreadListItem>(item: T, extra?: Partial<AuthorExtras>): T {
   if (!extra) return item;
   return {
     ...item,
     ...(extra.uv !== '0' ? { uv: extra.uv } : {}),
     ...(extra.avatarAuto ? { avatar_auto: extra.avatarAuto } : {}),
+    ...(extra.badge ? { badge: extra.badge } : {}),
   };
 }
 
 function toThreadItem(r: ThreadRow): ThreadListItem {
+  /* 读取侧第二道墙：摘要列是写时定稿的纯文本，升级前写入的付费帖可能把 [ttPay] 段留在里面，
+     这里再脱一次敏（详见 shared.redactPaidPlain） */
+  const summary = redactPaidPlain(String(r.summary ?? ''));
   return {
     tid: r.tid,
     fid: r.fid,
@@ -174,9 +196,13 @@ function toThreadItem(r: ThreadRow): ThreadListItem {
     /** 列表图片组（逗号分隔；空串不下发） */
     ...(r.image_urls ? { imageUrls: String(r.image_urls) } : {}),
     /** 列表摘要（首帖纯文本；空串不下发） */
-    ...(r.summary ? { summary: String(r.summary) } : {}),
+    ...(summary ? { summary } : {}),
     /** 内容语言（空串不下发，前端据此零残留） */
     ...(r.lang ? { lang: String(r.lang) } : {}),
+    /** 测试标签（0=无，不下发；1/2 下发前端徽章） */
+    ...(Number(r.test_status) > 0 ? { testStatus: Number(r.test_status) } : {}),
+    /** 回复奖励金币（0=普通帖，不下发；>0 下发奖励帖标识） */
+    ...(Number(r.reply_gold) > 0 ? { replyGold: Number(r.reply_gold) } : {}),
   };
 }
 
@@ -208,8 +234,9 @@ async function queryThreadPage(
   /* 标签筛选：反规范化列精确匹配，',tag,' 子串命中（tags 为空串时天然不命中） */
   const tagCond = opts.tag ? ` AND instr(','||tags||',', ?) > 0` : '';
   const tagParams = opts.tag ? [`,${opts.tag},`] : [];
-  /* 内容语言筛选：等值命中（lang 为空串的存量帖不参与任何语言过滤，需先回填） */
-  const langCond = opts.lang ? ' AND lang = ?' : '';
+  /* 内容语言筛选：命中该语言；**未标注语言的存量/无法识别的帖子一律参与**（否则新发的纯数字标题帖
+     在任一语言页签下都不可见 —— 「发了帖前台看不到」的现场） */
+  const langCond = opts.lang ? " AND (lang = ? OR lang IS NULL OR lang = '')" : '';
   const langParams = opts.lang ? [opts.lang] : [];
   /*
    * ok 可见性下推（与 canSeeUnapproved 同口径）：
@@ -264,13 +291,16 @@ async function queryTopThreads(
   viewerUid: number,
   seeCheck: boolean,
 ): Promise<ThreadRow[]> {
-  const cond = fid === 0 ? 'tt.top >= 1' : 'tt.fid = ? AND tt.top >= 1';
+  /* 首页（fid=0）= 只放全站置顶（top=3）：各级本版置顶都往首页塞的话，
+     版块一多首页顶部就全是置顶帖，正常新帖被挤到看不见。
+     版块页 = 本版块置顶（top>=1）+ 全站置顶（top=3，来自任意版块）。 */
+  const cond = fid === 0 ? 'tt.top = 3' : '(tt.fid = ? OR tt.top = 3) AND tt.top >= 1';
   const params: Array<number | string> = fid === 0 ? [] : [fid];
   /* 参数次序必须与 SQL 占位符次序（cond → okCond → langCond）严格一致，
      否则语言筛选下 t.uid 会绑到语言串、t.lang 会绑到 uid，置顶块直接查空 */
   const okCond = seeCheck ? ' AND t.ok <> -2' : ' AND (t.ok = 1 OR (t.uid = ? AND t.ok <> -2))';
   if (!seeCheck) params.push(viewerUid);
-  const langCond = lang ? ' AND t.lang = ?' : '';
+  const langCond = lang ? " AND (t.lang = ? OR t.lang IS NULL OR t.lang = '')" : '';
   if (lang) params.push(lang);
   const r = await db
     .prepare<ThreadRow>(
@@ -501,7 +531,7 @@ export function threadRoutes(): Hono<ReadEnv> {
       }
     }
     const match = conds.length ? `(${conds.join(' AND ')})` : '1=0';
-    const langCond = lang ? ' AND lang = ?' : '';
+    const langCond = lang ? " AND (lang = ? OR lang IS NULL OR lang = '')" : '';
     const langParams = lang ? [lang] : [];
     // ok 可见性下推（与列表同口径）：COUNT 与取数必须一致，否则 totalPage 与实际可翻页数不符
     const okCond = seeCheck ? ` AND ${T}.ok <> -2` : ` AND (${T}.ok = 1 OR (${T}.uid = ? AND ${T}.ok <> -2))`;
@@ -533,10 +563,29 @@ export function threadRoutes(): Hono<ReadEnv> {
         range,
         list: threadListAccessFilter(ctx, r.results)
           .filter((t) => canSeeUnapproved(Number(t.ok), { seeCheck, isAuthor: Number(t.uid) === viewer.uid }))
+          /* 搜索旁路：命中的首个楼层可能整段都在 [ttPay]/[hide] 里 —— 标题也不含关键词时，
+             这条结果公布的信息就是「付费/隐藏段落里出现过这个词」，属于内容预言机。
+             宁可少给一条结果，也不把受限正文的词汇暴露出去（脱敏后仍命中才保留）。 */
+          .filter((t) => {
+            if (range !== 'all') return true;
+            /* 多词搜索是 AND 语义：每个词都能在「标题」或「脱敏后正文」里找到才算合法命中 */
+            const terms = q
+              .split(/\s+/)
+              .filter(Boolean)
+              .slice(0, 4)
+              .map((x) => x.toLowerCase());
+            if (!terms.length) return true;
+            const subject = String(t.subject ?? '').toLowerCase();
+            if (terms.every((term) => subject.includes(term))) return true;
+            const clean = redactHideBlocks(
+              redactPaidBlocks(String((t as ThreadRow & { snippet_raw?: string | null }).snippet_raw ?? '')),
+            ).toLowerCase();
+            return terms.every((term) => clean.includes(term));
+          })
           .map((t) => {
             const item = attachAuthorExtras(toThreadItem(t), extras.get(Number(t.uid)));
             // 摘要可能命中付费段：搜索场景一律剥离段内正文（爬虫/游客均可读）
-            const snippet = searchSnippet(redactPaidBlocks((t as ThreadRow & { snippet_raw?: string | null }).snippet_raw ?? ''));
+            const snippet = searchSnippet(redactHideBlocks(redactPaidBlocks((t as ThreadRow & { snippet_raw?: string | null }).snippet_raw ?? '')));
             return snippet ? { ...item, snippet } : item;
           }),
         users: [] as SearchUserHit[],
@@ -663,7 +712,7 @@ export function threadRoutes(): Hono<ReadEnv> {
         // 刻意不取 filename（R2 key）：详情不下发对象 key，防 `/files/attach/*` 匿名直取绕过付费/权限校验
         db
           .prepare(
-            `SELECT aid,pid,orgfilename,filesize,isimage,width,height,downloads,create_date,credits FROM bbs_attach WHERE pid IN (${inList}) ORDER BY aid ASC`,
+            `SELECT aid,pid,uid,orgfilename,filesize,isimage,width,height,downloads,create_date,reply_hide FROM bbs_attach WHERE pid IN (${inList}) ORDER BY aid ASC`,
           )
           .bind(...pids),
       );
@@ -674,7 +723,7 @@ export function threadRoutes(): Hono<ReadEnv> {
         // 主题作者（th 头部头像用）+ 本页回帖作者一次 IN，同查询带出 V 头衔与预设头像（§7 禁 N+1）
         db
           .prepare(
-            `SELECT uid,username,avatar,v,avatar_auto FROM bbs_user WHERE uid IN (${pageUids.map(() => '?').join(',')})`,
+            `SELECT uid,username,avatar,v,avatar_auto,credits FROM bbs_user WHERE uid IN (${pageUids.map(() => '?').join(',')})`,
           )
           .bind(...pageUids),
       );
@@ -726,7 +775,7 @@ export function threadRoutes(): Hono<ReadEnv> {
         height: a.height,
         downloads: a.downloads,
         createDate: a.create_date,
-        credits: a.credits,
+        ...(Number(a.reply_hide) === 1 ? { replyHide: true } : {}),
       };
       const list = attachesByPid.get(a.pid) ?? [];
       list.push(item);
@@ -736,14 +785,13 @@ export function threadRoutes(): Hono<ReadEnv> {
     const quotedRows = takeC('quoted') as unknown as Array<{ pid: number; uid: number; message_fmt: string }>;
     const neighborRows = takeC('neighbors') as unknown as Array<{ tid: number; subject: string }>;
 
-    const hasPayBlocks = /\[ttPay\][\s\S]*?\[\/ttPay\]/i.test(
-      needFirstFmt
-        ? String(takeC('firstFmt')[0]?.message_fmt ?? '')
-        : (posts.find((p) => p.isfirst === 1)?.message_fmt ?? ''),
-    );
+    const firstFmtText = needFirstFmt
+      ? String(takeC('firstFmt')[0]?.message_fmt ?? '')
+      : (posts.find((p) => p.isfirst === 1)?.message_fmt ?? '');
+    const hasPayBlocks = hasPayBlock(firstFmtText);
 
     /* 批 ④：付费帖购买记录 + 引用作者补齐（只在这两种情况下才发；常见情况这一批完全不存在） */
-    const usersMap = new Map<number, { username: string; avatar: number; uv: string; avatarAuto: string }>();
+    const usersMap = new Map<number, { username: string; avatar: number; uv: string; avatarAuto: string; credits: number }>();
     const addUsers = (rows: Array<Record<string, unknown>>): void => {
       for (const u of rows) {
         usersMap.set(Number(u.uid), {
@@ -751,6 +799,7 @@ export function threadRoutes(): Hono<ReadEnv> {
           avatar: Number(u.avatar ?? 0),
           uv: String(u.v ?? '0'),
           avatarAuto: avatarAutoOf(Number(u.avatar), u.avatar_auto as string | null | undefined),
+          credits: Number(u.credits ?? 0),
         });
       }
     };
@@ -762,9 +811,22 @@ export function threadRoutes(): Hono<ReadEnv> {
       dKind.push(kind);
       dStmts.push(stmt as Stmt);
     };
-    /* purchased 默认 true（content_buy=0 或首帖无付费段 = 无需购买）；
-       只有 content_buy>0 且确实存在 [ttPay] 段才去查购买记录（游客不查，直接 false）。 */
-    const needPaid = Number(thread.content_buy) > 0 && hasPayBlocks;
+    /* purchased 默认 true（content_buy=0，或付费主题但一个收费载体都没有 = 无需购买）。
+       口径统一在 modules/thread/paid.ts 的 needsPurchase()：正文 [ttPay] 段，或主题内任意附件。
+       attachCount 取「首帖附件数」与「bbs_thread.files+images（主题级累计，含二楼等非首帖楼层）」
+       的较大值——只数首帖会漏掉「正文纯代码、附件挂在二楼」的帖子，
+       于是详情判免费（不画支付入口）而附件闸门照样拒绝，买卖双方死锁。 */
+    const firstPost = posts.find((p) => p.isfirst === 1);
+    const threadFiles = Number((thread as unknown as { files?: number }).files ?? 0);
+    const threadImages = Number((thread as unknown as { images?: number }).images ?? 0);
+    const attachCount = Math.max(firstPost ? (attachesByPid.get(firstPost.pid)?.length ?? 0) : 0, threadFiles + threadImages);
+    const needPaid = needsPurchase({ contentBuy: thread.content_buy, hasPayBlock: hasPayBlocks, attachCount });
+    /* 回复可见：是否已在本帖回复过（ok=1 的回帖即算；作者本人另行放行） */
+    if (viewer.uid > 0)
+      pushD(
+        'replied',
+        db.prepare(`SELECT 1 AS x FROM ${P} WHERE tid = ? AND uid = ? AND ok = 1 LIMIT 1`).bind(tid, viewer.uid),
+      );
     if (needPaid && viewer.uid > 0)
       pushD(
         'paid',
@@ -784,22 +846,72 @@ export function threadRoutes(): Hono<ReadEnv> {
           .bind(...missingQuoteUids),
       );
     let paidRow: Record<string, unknown> | null = null;
+    let repliedRow: Record<string, unknown> | null = null;
     if (dStmts.length) {
       const dRes = await db.batch(dStmts);
       dKind.forEach((kind, i) => {
         if (kind === 'paid') paidRow = rowAt(dRes, i);
+        else if (kind === 'replied') repliedRow = rowAt(dRes, i);
         else if (kind === 'users') addUsers(rowsAt(dRes, i));
       });
     }
 
     let purchased = true;
-    if (needPaid) purchased = Boolean(paidRow) || (viewer.uid > 0 && Number(thread.uid) === viewer.uid);
+    /* 管理员（gid=1）豁免付费墙：与附件下载闸门、回复可见口径一致，
+       否则管理员查看他人付费帖时既非作者也无 paylist，会被误拦。 */
+    if (needPaid)
+      purchased = viewer.gid === 1 || viewer.gid === 2 || Boolean(paidRow) || (viewer.uid > 0 && Number(thread.uid) === viewer.uid);
+    /* 回复可见段的可见性：作者本人或已回复过的登录用户（游客一律不可见） */
+    const hiddenVisible = viewer.uid > 0 && (Number(thread.uid) === viewer.uid || Boolean(repliedRow));
 
     const allowViewIp = !!grouplist[viewer.gid]?.allowviewip;
+    /* 附件级回复可见的详情口径：与下载闸门一致——主题作者 / 已回复 / 管理员可见；
+       未解锁时过滤 reply_hide 附件，并按楼层下发 lockedAttachCount（前端渲染锁定条）。 */
+    const canSeeReplyHide = hiddenVisible || viewer.gid === 1 || viewer.gid === 2;
+    /* 楼层 + 首帖作者最高徽章（一次批量补授/查询，所有人可见） */
+    const detailBadgeMap = await ensureUsersTopBadges(
+      db,
+      pageUids.map((uid) => ({ uid, credits: usersMap.get(uid)?.credits ?? 0 })),
+    );
+    /* 管理员金币奖励公开记录（按 tid 倒序，JOIN 发放人资料；旧库未迁移时 best-effort 降级为空） */
+    let rewardRows: Array<{
+      reward_id: number; tid: number; uid: number; gold: number; note: string; create_date: number;
+      username: string; avatar: number; avatar_auto: number;
+    }> = [];
+    try {
+      const rewardRes = await db
+        .prepare(
+          `SELECT r.reward_id, r.tid, r.uid, r.gold, r.note, r.create_date,
+                  u.username, u.avatar, u.avatar_auto
+             FROM bbs_thread_reward r
+             LEFT JOIN bbs_user u ON u.uid = r.uid
+            WHERE r.tid = ?
+            ORDER BY r.reward_id DESC`,
+        )
+        .bind(tid)
+        .all();
+      rewardRows = rewardRes.results as typeof rewardRows;
+    } catch {
+      rewardRows = [];
+    }
+    const rewards = rewardRows.map((r) => ({
+      rewardId: Number(r.reward_id),
+      tid: Number(r.tid),
+      uid: Number(r.uid),
+      username: String(r.username ?? 'admin'),
+      avatar: Number(r.avatar ?? 0),
+      ...(Number(r.avatar_auto ?? 0) > 0 ? { avatarAuto: Number(r.avatar_auto) } : {}),
+      gold: Number(r.gold ?? 0),
+      note: String(r.note ?? ''),
+      createDate: Number(r.create_date ?? 0),
+    }));
     const postsOut = posts.map((p) => {
       const author = usersMap.get(p.uid);
       const quote = quotedRows.find((q) => q.pid === p.quotepid);
       const canUpd = canUpdatePost(ctx, thread.fid, p.uid);
+      const allAttaches = attachesByPid.get(p.pid) ?? [];
+      const visibleAttaches = canSeeReplyHide ? allAttaches : allAttaches.filter((x) => !x.replyHide);
+      const lockedAttachCount = canSeeReplyHide ? 0 : allAttaches.filter((x) => x.replyHide).length;
       return {
         pid: p.pid,
         tid: p.tid,
@@ -810,13 +922,18 @@ export function threadRoutes(): Hono<ReadEnv> {
         ...((author?.uv ?? '0') !== '0' ? { v: author!.uv } : {}),
         /** 作者预设头像路径（仅生效者下发） */
         ...(author?.avatarAuto ? { avatar_auto: author.avatarAuto } : {}),
+        /** 作者最高徽章（所有人可见，无徽章不下发） */
+        ...(detailBadgeMap.get(p.uid) ? { badge: detailBadgeMap.get(p.uid) } : {}),
         isfirst: p.isfirst,
         doctype: p.doctype,
         quotepid: p.quotepid,
         // 原文仅对有编辑权的人下发（对读者剥离 message，只给 message_fmt）
         ...(canUpd ? { message: p.message } : {}),
         messageFmt: highlight(
-          p.isfirst === 1 && !purchased ? redactPaidBlocks(p.message_fmt ?? '', true) : (p.message_fmt ?? ''),
+          applyHideVisibility(
+            p.isfirst === 1 && !purchased ? redactPaidBlocks(p.message_fmt ?? '', true) : (p.message_fmt ?? ''),
+            hiddenVisible,
+          ),
           keyword,
         ),
         images: p.images,
@@ -828,13 +945,14 @@ export function threadRoutes(): Hono<ReadEnv> {
         allowdelete: canDeletePost(ctx, thread.fid, p.uid),
         likes: postLikeCount.get(p.pid) ?? 0,
         liked: postLikedSet.has(p.pid),
-        attaches: attachesByPid.get(p.pid) ?? [],
+        attaches: visibleAttaches,
+        ...(lockedAttachCount > 0 ? { lockedAttachCount } : {}),
         ...(quote
           ? {
               quoted: {
                 pid: quote.pid,
                 username: usersMap.get(quote.uid)?.username ?? '',
-                messageSnippet: redactPaidBlocks(String(quote.message_fmt ?? '')).replace(/<[^>]*>/g, '').slice(0, 80),
+                messageSnippet: redactHideBlocks(redactPaidBlocks(String(quote.message_fmt ?? ''))).replace(/<[^>]*>/g, '').slice(0, 80),
               },
             }
           : {}),
@@ -876,7 +994,11 @@ export function threadRoutes(): Hono<ReadEnv> {
 
     const detail: ThreadDetail = {
       // 主题作者 V 头衔 + 预设头像随行下发（同 usersMap 一次 IN 查询的结果）
-      thread: attachAuthorExtras(toThreadItem(thread), usersMap.get(Number(thread.uid))),
+      thread: (() => {
+        const item = attachAuthorExtras(toThreadItem(thread), usersMap.get(Number(thread.uid)));
+        const badge = detailBadgeMap.get(Number(thread.uid));
+        return badge ? { ...item, badge } : item;
+      })(),
       forum: { fid: forum.fid, name: forum.name, moduids: forum.moduids, nameI18n: normForumNameI18n(forum.name_i18n) },
       posts: { list: postsOut as ThreadDetail['posts']['list'], page, totalPage: totalPageOf(thread.posts + 1, size) },
       perms: {
@@ -894,9 +1016,12 @@ export function threadRoutes(): Hono<ReadEnv> {
       favorited: Boolean(favRow),
       /** tt_credits：付费内容可见（作者/已购/无付费段；前台据此渲染绿块/标题购物车图标） */
       purchased,
+      /** 回复可见段：作者本人 / 已回复过本帖的登录用户为 true（前台据此渲染隐藏块或「回复后可见」提示） */
+      hiddenVisible,
       /** 上一篇/下一篇（同版块 tid 邻接；无则 null） */
       prev: prevRow ? { tid: prevRow.tid, subject: prevRow.subject } : null,
       next: nextRow ? { tid: nextRow.tid, subject: nextRow.subject } : null,
+      rewards,
     };
     return ok(c, 'ok', { data: detail });
   });
@@ -947,11 +1072,11 @@ export function threadRoutes(): Hono<ReadEnv> {
       (x) => canSeeUnapproved(Number(x.ok), { seeCheck, isAuthor: Number(x.uid) === viewer.uid }) && threadVisible,
     );
     const uids = [...new Set([Number(head.uid), ...rows.map((x) => Number(x.uid))])];
-    const usersMap = new Map<number, { username: string; avatar: number; avatarAuto: string }>();
+    const usersMap = new Map<number, { username: string; avatar: number; avatarAuto: string; credits: number }>();
     if (uids.length) {
       const users = await db
-        .prepare<{ uid: number; username: string; avatar: number; avatar_auto: string }>(
-          `SELECT uid,username,avatar,avatar_auto FROM bbs_user WHERE uid IN (${uids.map(() => '?').join(',')})`,
+        .prepare<{ uid: number; username: string; avatar: number; avatar_auto: string; credits: number }>(
+          `SELECT uid,username,avatar,avatar_auto,credits FROM bbs_user WHERE uid IN (${uids.map(() => '?').join(',')})`,
         )
         .bind(...uids)
         .all();
@@ -960,9 +1085,14 @@ export function threadRoutes(): Hono<ReadEnv> {
           username: u.username,
           avatar: Number(u.avatar),
           avatarAuto: avatarAutoOf(Number(u.avatar), u.avatar_auto),
+          credits: Number(u.credits) || 0,
         });
       }
     }
+    const hotBadgeMap = await ensureUsersTopBadges(
+      db,
+      uids.map((uid) => ({ uid, credits: usersMap.get(uid)?.credits ?? 0 })),
+    );
     const toItem = (pidV: number, uid: number, createDate: number, messageFmt: string): PostReplyItem => {
       const u = usersMap.get(uid);
       return {
@@ -971,6 +1101,7 @@ export function threadRoutes(): Hono<ReadEnv> {
         username: u?.username ?? '',
         avatar: u?.avatar ?? 0,
         ...(u?.avatarAuto ? { avatar_auto: u.avatarAuto } : {}),
+        ...(hotBadgeMap.get(uid) ? { badge: hotBadgeMap.get(uid) } : {}),
         createDate,
         messageFmt,
       };
@@ -1179,7 +1310,7 @@ export function threadRoutes(): Hono<ReadEnv> {
     // 否则未购游客可用 ?includeFirst=1&threshold=1 直读 [ttPay] 段全文（该接口还被匿名边缘缓存）。
     let firstVisible = true;
     const firstRow = rows.find((x) => Number(x.isfirst) === 1);
-    if (firstRow && Number(th.content_buy) > 0 && /\[ttPay\][\s\S]*?\[\/ttPay\]/i.test(String(firstRow.message_fmt ?? ''))) {
+    if (firstRow && Number(th.content_buy) > 0 && hasPayBlock(firstRow.message_fmt)) {
       const paid =
         viewer.uid > 0
           ? await db
@@ -1187,7 +1318,8 @@ export function threadRoutes(): Hono<ReadEnv> {
               .bind(tid, viewer.uid)
               .first<{ x: number }>()
           : null;
-      firstVisible = Boolean(paid) || (viewer.uid > 0 && Number(th.uid) === viewer.uid);
+      // 管理员（gid=1）豁免，与详情页 purchased、附件闸门同口径
+      firstVisible = viewer.gid === 1 || viewer.gid === 2 || Boolean(paid) || (viewer.uid > 0 && Number(th.uid) === viewer.uid);
     }
     const uids = [...new Set(rows.map((x) => Number(x.uid)))];
     // 当前访问者已赞集合（登录态；一次 IN 批量）
@@ -1217,6 +1349,16 @@ export function threadRoutes(): Hono<ReadEnv> {
         });
       }
     }
+    /* 回复可见：热门回复卡同样可能带 [hide] 段，口径与详情一致（作者/已回复者可见） */
+    const hotHiddenVisible =
+      viewer.uid > 0 &&
+      (Number(th.uid) === viewer.uid ||
+        Boolean(
+          await db
+            .prepare<{ x: number }>(`SELECT 1 AS x FROM ${P} WHERE tid = ? AND uid = ? AND ok = 1 LIMIT 1`)
+            .bind(tid, viewer.uid)
+            .first<{ x: number }>(),
+        ));
     const list: PostItem[] = rows.map((x) => {
       const u = uMap.get(Number(x.uid));
       return {
@@ -1230,10 +1372,12 @@ export function threadRoutes(): Hono<ReadEnv> {
         isfirst: Number(x.isfirst) as PostItem['isfirst'],
         doctype: Number(x.doctype) as PostItem['doctype'],
         quotepid: Number(x.quotepid),
-        messageFmt:
+        messageFmt: redactHideBlocks(
           Number(x.isfirst) === 1 && !firstVisible
             ? redactPaidBlocks(String(x.message_fmt ?? ''), true)
             : String(x.message_fmt ?? ''),
+          hotHiddenVisible ? false : true,
+        ),
         images: Number(x.images),
         files: Number(x.files),
         createDate: Number(x.create_date),

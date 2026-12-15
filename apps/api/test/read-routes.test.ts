@@ -107,12 +107,22 @@ describe('只读接口集成（T1-4 DoD）', () => {
     expect(top.sql).toMatch(/ORDER BY tt\.top DESC, tt\.top_at DESC, t\.tid DESC/);
   });
 
-  it('置顶合并：首页并入全部置顶级别（本版置顶 1/2 也前置，不只 top=3）', async () => {
+  it('置顶合并：首页只放全站置顶（top=3），本版置顶不占首页', async () => {
     const { env, calls } = envFor(baseRules());
     expect((await json(await app.request('/api/threads', {}, env as never))).code).toBe(Code.OK);
     const top = calls.find((c) => /bbs_thread_top/.test(c.sql))!;
-    expect(top.sql).toMatch(/tt\.top >= 1/);
-    expect(top.sql).not.toMatch(/tt\.top = 3|tt\.top BETWEEN/);
+    // 首页若把各级置顶都前置，版块一多顶部全是置顶帖，正常新帖被挤走
+    expect(top.sql).toMatch(/tt\.top = 3/);
+    expect(top.sql).not.toMatch(/tt\.top >= 1/);
+  });
+
+  it('置顶合并：版块页并入全站置顶（top=3，任意版块都出现）', async () => {
+    const { env, calls } = envFor(baseRules());
+    expect((await json(await app.request('/api/forums/1/threads', {}, env as never))).code).toBe(Code.OK);
+    const top = calls.find((c) => /bbs_thread_top/.test(c.sql))!;
+    // 只按本版块 fid 过滤会让「全站置顶」退化成「本版置顶」；必须放行任意版块的 top=3
+    expect(top.sql).toMatch(/\(tt\.fid = \? OR tt\.top = 3\)/);
+    expect(top.params?.[0]).toBe(1);
   });
 
   it('置顶合并：语言筛选时参数次序与占位符一致（cond → ok → lang）', async () => {
@@ -123,6 +133,9 @@ describe('只读接口集成（T1-4 DoD）', () => {
     // 否则游客 uid=0 会与语言串错位，置顶块静默查空（只有徽章、不前置）。
     expect(top.sql).toMatch(/t\.uid = \?[\s\S]*t\.lang = \?/);
     expect(top.params).toEqual([0, 'zh']);
+    // 未标注语言（NULL/空串）的帖子必须参与语言页签：否则纯数字标题等无法识别的帖子
+    // 在任何语言筛选下都不可见 =「发了帖前台看不到」。
+    expect(top.sql).toMatch(/t\.lang IS NULL/);
   });
 
   it('digest=1 时不并置顶表', async () => {
@@ -162,7 +175,12 @@ describe('只读接口集成（T1-4 DoD）', () => {
   });
 
   it('GET /api/threads/2：作者映射 + 引用块 + 游客权限位 + userip 不外泄', async () => {
-    const { env, calls } = envFor(baseRules());
+    const rules = baseRules();
+    rules.push({
+      test: /FROM bbs_thread_reward/,
+      rows: [{ reward_id: 1, tid: 2, uid: 1, gold: 50, note: '优质资源', create_date: 1700000000, username: 'admin', avatar: 1, avatar_auto: 0 }],
+    });
+    const { env, calls } = envFor(rules);
     const waited: Promise<unknown>[] = [];
     const res = await app.request('/api/threads/2', {}, env as never, {
       waitUntil: (p: Promise<unknown>) => waited.push(p),
@@ -173,6 +191,7 @@ describe('只读接口集成（T1-4 DoD）', () => {
       thread: { tid: number };
       posts: { list: Record<string, unknown>[]; totalPage: number };
       perms: Record<string, boolean>;
+      rewards: Array<{ gold: number; username: string; note: string }>;
     };
     expect(d.thread.tid).toBe(2);
     const [first, reply] = d.posts.list as [{ username: string; avatar: number; userip?: number; quoted?: { pid: number; username: string } }, ...unknown[]];
@@ -183,15 +202,19 @@ describe('只读接口集成（T1-4 DoD）', () => {
     expect(r.avatar).toBe(9);
     expect(r.quoted).toEqual({ pid: 1, username: 'admin', messageSnippet: '首贴内容' });
     expect(d.perms).toEqual({ allowpost: true, allowupdate: false, allowdelete: false, allowmod: false, seeCheck: false });
+    /* 0043 管理员金币奖励公开记录：发放人/金额/备注随详情下发，全员可见 */
+    expect(d.rewards).toHaveLength(1);
+    expect(d.rewards[0]).toMatchObject({ gold: 50, username: 'admin', note: '优质资源' });
     // 原文 message 仅下发给可编辑者（对读者剥离 message）：游客 allowupdate=false → 帖子不带 message
     expect(first).not.toHaveProperty('message');
     expect(r).not.toHaveProperty('message');
     // 详情页 SELECT 仍投影 message（供编辑初值），只是按权限门控输出
     expect(calls.some((c) => /SELECT[\s\S]*\bmessage,\s*message_fmt\b[\s\S]*FROM/.test(c.sql))).toBe(true);
-    // 19 = 原 15 + 上一篇/下一篇（UNION ALL 单语句）+ 楼层点赞计数
+    // 21 = 原 15 + 上一篇/下一篇（UNION ALL 单语句）+ 楼层点赞计数
     //      + 2（forumlist 从 L1 KV 移到 L2：冷读 1 次 SELECT bbs_cache + 回填 1 次 REPLACE）
+    //      + 1（0043 金币奖励公开记录 SELECT bbs_thread_reward）
     // 换来的收益：forumlist 失效不再消耗 KV 写额度（免费层 1,000/天 → 每次发帖 1 次即打满）
-    expect(calls.length).toBeLessThanOrEqual(20);
+    expect(calls.length).toBeLessThanOrEqual(21);
     await Promise.all(waited); // waitUntil 旁路落库
     expect(calls.some((c) => /UPDATE bbs_thread SET views/.test(c.sql))).toBe(true);
   });
@@ -243,6 +266,112 @@ describe('只读接口集成（T1-4 DoD）', () => {
     expect(calls.some((c) => /message_fmt FROM bbs_post WHERE tid = \? AND isfirst = 1/.test(c.sql))).toBe(true);
     // 游客不查购买记录（viewer.uid=0），批 ④ 不产生
     expect(calls.some((c) => /FROM bbs_paylist WHERE tid = \? AND uid = \? AND type = 1/.test(c.sql))).toBe(false);
+  });
+
+  it('GET /api/threads/2 第 1 页：附件只挂在非首帖楼层（thread.files=1，首帖 0 附件）→ 仍需购买', async () => {
+    /* 口径统一后 attachCount 取「首帖附件数」与「bbs_thread.files+images」的较大值。
+       只数首帖会认为本页免费（purchased=true，不画支付入口），而附件闸门按 content_buy 照样拒绝——
+       这正是与 2026-11 死锁同源的第二种形态，用第 1 页（首帖在 posts 里）把它锁住。 */
+    const { env } = envFor([
+      { test: /FROM bbs_thread WHERE tid = \?/, first: { ...DETAIL, content_buy: 100, content_buy_type: 1, files: 1, images: 0 } },
+      ...baseRules(),
+    ]);
+    const res = await app.request('/api/threads/2', {}, env as never, { waitUntil: () => {} } as never);
+    const body = await json(res);
+    expect(body.code).toBe(Code.OK);
+    // 首帖正文没有 [ttPay]、本页也查不到首帖附件，但主题级计数说明有附件 → 必须购买
+    expect((body.data as { purchased: boolean }).purchased).toBe(false);
+  });
+
+  it('GET /api/threads/2?page=2 收费帖正文无 [ttPay]、首帖带附件：purchased=false（附件购买入口不能消失）', async () => {
+    /* 只卖附件、正文写代码的帖子：content_buy>0 且附件下载端点同样按它拦截，
+       若 purchased 仍报 true，页面既无支付按钮、附件又被拒 —— 买家永久卡死。 */
+    const { env, calls } = envFor([
+      { test: /message_fmt FROM bbs_post/, rows: [{ message_fmt: '<p>"hnws"=>"STHaiNan"</p>' }] },
+      {
+        test: /FROM bbs_thread WHERE tid = \?/,
+        first: { ...DETAIL, content_buy: 100, content_buy_type: 1, files: 1, images: 0 },
+      },
+      {
+        test: /FROM bbs_post WHERE tid = \?/,
+        rows: [
+          {
+            pid: 9, tid: 2, uid: 2, isfirst: 0, ok: 1, create_date: 1700000009, userip: 16 << 24,
+            images: 0, files: 0, doctype: 0, quotepid: 0, message: '回复', message_fmt: '<p>回复</p>',
+          },
+        ],
+      },
+      ...baseRules(),
+    ]);
+    const res = await app.request('/api/threads/2?page=2', {}, env as never, { waitUntil: () => {} } as never);
+    const body = await json(res);
+    expect(body.code).toBe(Code.OK);
+    expect((body.data as { purchased: boolean }).purchased).toBe(false);
+    expect(calls.some((c) => /FROM bbs_paylist WHERE tid = \? AND uid = \? AND type = 1/.test(c.sql))).toBe(false);
+  });
+
+  it('GET /api/threads/2 付费帖：管理员(gid=1)非作者且未购买，仍豁免付费墙 purchased=true', async () => {
+    /* 回归：purchased 曾只看 paylist 或作者，管理员查看他人付费帖被误拦。
+       管理员 uid=3（主题作者 uid=1）、paylist 查空，修复后凭 gid=1 直接放行。 */
+    const nowSec = Math.floor(Date.now() / 1000);
+    const rules: SqlRule[] = [
+      { test: /FROM bbs_session WHERE sid/, first: { uid: 3, last_date: nowSec } },
+      {
+        test: /token_version FROM bbs_user WHERE uid = \?/,
+        first: { uid: 3, gid: 1, password: '', salt: '', token_version: 0, avatar: 0, username: 'root', email: '', ok: 1, ban_scope: 0, ban_until: 0, ban_reason: '' },
+      },
+      { test: /SELECT 1 AS x FROM bbs_post WHERE tid = \? AND uid = \? AND ok = 1 LIMIT 1/, first: null },
+      { test: /FROM bbs_paylist WHERE tid = \? AND uid = \? AND type = 1/, first: null },
+      /* 登录态额外的访问者位：收藏态 / 已赞集合（游客不查，baseRules 未覆盖）→ 模拟未收藏、未赞 */
+      { test: /FROM bbs_favorite WHERE uid = \? AND tid = \?/, first: null },
+      { test: /SELECT pid FROM bbs_post_like WHERE uid = \?/, rows: [] },
+      { test: /FROM bbs_thread WHERE tid = \?/, first: { ...DETAIL, content_buy: 100, content_buy_type: 1 } },
+      {
+        test: /FROM bbs_post WHERE tid = \? AND \(ok = 1 OR/,
+        rows: [
+          { pid: 1, tid: 2, uid: 1, isfirst: 1, ok: 1, create_date: 1700000001, userip: 16 << 24, images: 0, files: 0, doctype: 0, quotepid: 0, message: '原始首贴', message_fmt: '<p>[ttPay]付费内容[/ttPay]</p>' },
+          { pid: 2, tid: 2, uid: 2, isfirst: 0, ok: 1, create_date: 1700000002, userip: 16 << 24, images: 0, files: 0, doctype: 0, quotepid: 1, message: '原始回复', message_fmt: '<p>回复内容</p>' },
+        ],
+      },
+      ...baseRules(),
+    ];
+    const { env } = envFor(rules);
+    const res = await app.request('/api/threads/2', { headers: { cookie: 'sid=sessA' } }, env as never, { waitUntil: () => {} } as never);
+    const body = await json(res);
+    expect(body.code).toBe(Code.OK);
+    expect((body.data as { purchased: boolean }).purchased).toBe(true);
+  });
+
+  it('GET /api/threads/2/hot-posts：管理员 includeFirst=1 可读到完整付费段（gid=1 豁免）', async () => {
+    const nowSec = Math.floor(Date.now() / 1000);
+    const rules: SqlRule[] = [
+      { test: /FROM bbs_session WHERE sid/, first: { uid: 3, last_date: nowSec } },
+      {
+        test: /token_version FROM bbs_user WHERE uid = \?/,
+        first: { uid: 3, gid: 1, password: '', salt: '', token_version: 0, avatar: 0, username: 'root', email: '', ok: 1, ban_scope: 0, ban_until: 0, ban_reason: '' },
+      },
+      { test: /SELECT fid,ok,uid,content_buy FROM bbs_thread WHERE tid = \?/, first: { fid: 1, ok: 1, uid: 1, content_buy: 10 } },
+      {
+        test: /FROM bbs_post p JOIN bbs_post_like/,
+        rows: [{ pid: 1, uid: 1, isfirst: 1, doctype: 0, quotepid: 0, images: 0, files: 0, message_fmt: '<p>[ttPay]SECRET-PAID-BODY[/ttPay]</p>', create_date: 1, ok: 1, likes: 1 }],
+      },
+      { test: /SELECT 1 AS x FROM bbs_paylist/, first: null },
+      /* 登录态访问者位：已赞 / 收藏（baseRules 仅覆盖游客）→ 模拟未赞、未收藏 */
+      { test: /SELECT pid FROM bbs_post_like WHERE uid = \?/, rows: [] },
+      { test: /FROM bbs_favorite WHERE uid = \? AND tid = \?/, first: null },
+      ...baseRules(),
+    ];
+    const { env } = envFor(rules);
+    const res = await app.request(
+      '/api/threads/2/hot-posts?includeFirst=1&threshold=1',
+      { headers: { cookie: 'sid=sessA' } },
+      env as never,
+    );
+    const body = await json(res);
+    expect(body.code).toBe(Code.OK);
+    const list = (body.data as { list: { messageFmt: string }[] }).list;
+    expect(list).toHaveLength(1);
+    expect(list[0]!.messageFmt).toContain('SECRET-PAID-BODY');
   });
 
   it('GET /api/threads/2/hot-posts：未购游客 includeFirst=1 也不得读到付费段正文', async () => {
@@ -354,6 +483,61 @@ describe('只读接口集成（T1-4 DoD）', () => {
     const d = body.data as { forumlist: { fid: number; name: string }[] };
     expect(d.forumlist.map((f) => f.name)).toEqual(['智能工具', '开发套餐', '游戏软件', '社区问答']);
     expect(calls.some((c) => /FROM bbs_forum ORDER BY rank ASC, fid ASC/.test(c.sql))).toBe(true);
+  });
+
+  /* ===== 0039「看得到、进不去」：show_locked ===== */
+  it('GET /api/bootstrap：show_locked=1 的无权限版块只下发入口，元数据清空并标 locked=1', async () => {
+    const rules = baseRules({
+      forum: [
+        { ...FORUM_OPEN, fid: 1 },
+        {
+          ...FORUM_OPEN, fid: 7, name: 'VIP资源获取', rank: 7, accesson: 1,
+          brief: '付费资源', threads: 99, todayposts: 5, announcement: '仅会员', show_locked: 1,
+        },
+      ],
+    });
+    const { env } = envFor(rules);
+    const body = await json(await app.request('/api/bootstrap', {}, env as never));
+    expect(body.code).toBe(Code.OK);
+    const d = body.data as {
+      forumlist: { fid: number; locked: number; brief: string; threads: number; announcement: string }[];
+    };
+    const vip = d.forumlist.find((f) => f.fid === 7);
+    // 入口在：让游客/普通用户看得见这个版块的存在
+    expect(vip).toBeTruthy();
+    expect(vip!.locked).toBe(1);
+    // 但元数据不泄露：简介 / 主题数 / 公告一律空
+    expect(vip!.brief).toBe('');
+    expect(vip!.threads).toBe(0);
+    expect(vip!.announcement).toBe('');
+    // 有权限的版块照旧 locked=0
+    expect(d.forumlist.find((f) => f.fid === 1)!.locked).toBe(0);
+  });
+
+  it('GET /api/bootstrap：show_locked=0（默认）的无权限版块仍然完全不出现', async () => {
+    const rules = baseRules({
+      forum: [
+        { ...FORUM_OPEN, fid: 1 },
+        { ...FORUM_OPEN, fid: 7, name: 'VIP资源获取', rank: 7, accesson: 1 },
+      ],
+    });
+    const { env } = envFor(rules);
+    const body = await json(await app.request('/api/bootstrap', {}, env as never));
+    expect(body.code).toBe(Code.OK);
+    const d = body.data as { forumlist: { fid: number }[] };
+    expect(d.forumlist.map((f) => f.fid)).toEqual([1]);
+  });
+
+  it('GET /api/bootstrap：show_locked=1 但本来就有权限 → 当正常版块下发（locked=0，元数据完整）', async () => {
+    const rules = baseRules({
+      forum: [{ ...FORUM_OPEN, fid: 3, name: '开放版块', show_locked: 1, brief: '有权限', threads: 8 }],
+      access: [],
+    });
+    const { env } = envFor(rules);
+    const body = await json(await app.request('/api/bootstrap', {}, env as never));
+    const d = body.data as { forumlist: { fid: number; locked: number; brief: string }[] };
+    expect(d.forumlist[0]!.locked).toBe(0);
+    expect(d.forumlist[0]!.brief).toBe('有权限');
   });
 
   it('GET /api/bootstrap：版块绑定语言下发，且 locale 形式归一化为内容语言（0024）', async () => {

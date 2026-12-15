@@ -45,7 +45,7 @@ function baseRules(threads: Record<string, unknown>[] = [th()]): SqlRule[] {
     // 批量读主题
     { test: /FROM bbs_thread WHERE tid IN/, rows: threads },
     // 主题真删的当日判定（threadPurgeStmts B5：create_date → todaythreads 回退与否）
-    { test: /SELECT create_date FROM bbs_thread WHERE tid = \?/, first: { create_date: 1700000000 } },
+    { test: /SELECT create_date, ok FROM bbs_thread WHERE tid = \?/, first: { create_date: 1700000000, ok: 1 } },
     // 级联删作者聚合（仅回帖 isfirst=0）
     { test: /SELECT uid, COUNT\(\*\) AS c FROM bbs_post WHERE tid = \? AND isfirst = 0 GROUP BY uid/, rows: [{ uid: 2, c: 2 }, { uid: 3, c: 1 }] },
     // 真删回扣楼层列表（tt_credits threadRevokeEntries）
@@ -123,6 +123,16 @@ describe('版务批量接口（T3-1 DoD）', () => {
     expect(ins.params[3]).toBe('主题九'); // subject
   });
 
+  it('top=2 本版强置：落库就是 2（不再归一为 1），只影响本版排序与徽章', async () => {
+    const r = makeEnv(baseRules([th({ tid: 9 })]));
+    const body = await jsonOf(await post(r, { tids: [9], action: 'top', value: 2 }));
+    expect(body.code).toBe(Code.OK);
+    const upd = r.calls.find((c) => /UPDATE bbs_thread SET top = \?/.test(c.sql))!;
+    expect(Number(upd.params[0])).toBe(2);
+    const rep = r.calls.find((c) => /INSERT OR REPLACE INTO bbs_thread_top/.test(c.sql))!;
+    expect(Number(rep.params[2])).toBe(2);
+  });
+
   it('top=3 全站置顶：非 gid1/2（版主）跳过 → 无动作 NO_PERMISSION', async () => {
     const rules = baseRules();
     rules.find((x) => /bbs_user WHERE uid/.test(x.test.source))!.first = () => ({ ...AUTHOR, gid: 4 });
@@ -149,7 +159,7 @@ describe('版务批量接口（T3-1 DoD）', () => {
     const r = makeEnv(baseRules());
     const body = await jsonOf(await post(r, { tids: [9], action: 'digest', value: 2 }));
     expect(body.code).toBe(Code.OK);
-    expect(sqls(r)).toMatch(/UPDATE bbs_thread SET digest = \?/);
+    expect(sqls(r)).toMatch(/UPDATE bbs_thread SET digest = \?, digest_until = \?/);
     expect(modlogActions(r)).toEqual(['digest']);
   });
 
@@ -227,5 +237,102 @@ describe('版务批量接口（T3-1 DoD）', () => {
     // FORUM1.moduids 空 → gid4 无权
     const r = makeEnv(rules);
     expect((await jsonOf(await post(r, { tids: [9], action: 'delete' }))).code).toBe(Code.NO_PERMISSION);
+  });
+});
+
+describe('测试标签与金币奖励（管理组硬身份 gid∈{1,2}）', () => {
+  /** reward 路由的单条主题查询规则（baseRules 未覆盖该精确 SQL） */
+  const rewardThreadRule = (thread: Record<string, unknown> | null): SqlRule => ({
+    test: /SELECT tid,uid,subject,firstpid FROM bbs_thread WHERE tid = \?/,
+    first: () => thread,
+  });
+  const rewardPost = (r: Res, body: unknown) =>
+    app.request('/api/mod/threads/reward', { method: 'POST', headers: authed(), body: JSON.stringify(body) }, r.env as never);
+
+  it('test=1：管理员标记已测可用 → UPDATE test_status + modlog(test)', async () => {
+    const r = makeEnv(baseRules([th()]));
+    expect((await jsonOf(await post(r, { tids: [9], action: 'test', value: 1 }))).code).toBe(Code.OK);
+    expect(r.calls.find((c) => /UPDATE bbs_thread SET test_status/.test(c.sql))?.params).toEqual([1, 9]);
+    expect(modlogActions(r)).toEqual(['test']);
+  });
+
+  it('test=2：标记测试不可用 → test_status=2', async () => {
+    const r = makeEnv(baseRules([th()]));
+    expect((await jsonOf(await post(r, { tids: [9], action: 'test', value: 2 }))).code).toBe(Code.OK);
+    expect(r.calls.find((c) => /SET test_status/.test(c.sql))?.params[0]).toBe(2);
+  });
+
+  it('test=0：从已测可用清除标签 → test_status=0', async () => {
+    const r = makeEnv(baseRules([th({ test_status: 1 })]));
+    expect((await jsonOf(await post(r, { tids: [9], action: 'test', value: 0 }))).code).toBe(Code.OK);
+    expect(r.calls.find((c) => /SET test_status/.test(c.sql))?.params).toEqual([0, 9]);
+  });
+
+  it('test：值未变（test_status 已=1 再设 1）→ NO_PERMISSION', async () => {
+    const r = makeEnv(baseRules([th({ test_status: 1 })]));
+    expect((await jsonOf(await post(r, { tids: [9], action: 'test', value: 1 }))).code).toBe(Code.NO_PERMISSION);
+  });
+
+  it('test=5：非法值域 → VALIDATION_ERROR', async () => {
+    const r = makeEnv(baseRules([th()]));
+    expect((await jsonOf(await post(r, { tids: [9], action: 'test', value: 5 }))).code).toBe(Code.VALIDATION_ERROR);
+  });
+
+  it('test：版主 gid=4（即使在名册，非管理组）→ NO_PERMISSION', async () => {
+    const rules = baseRules();
+    rules.find((x) => /bbs_user WHERE uid/.test(x.test.source))!.first = () => ({ ...AUTHOR, gid: 4 });
+    rules.find((x) => /FROM bbs_forum ORDER BY/.test(x.test.source))!.rows = [{ ...FORUM1, moduids: '1' }, FORUM2];
+    const r = makeEnv(rules);
+    expect((await jsonOf(await post(r, { tids: [9], action: 'test', value: 1 }))).code).toBe(Code.NO_PERMISSION);
+  });
+
+  it('reward：管理员发金币 → golds 增加 + modlog(reward) + 通知作者', async () => {
+    const rules = baseRules();
+    rules.push(rewardThreadRule({ tid: 9, uid: 2, subject: '主题九', firstpid: 80 }));
+    rules.push({ test: /INSERT INTO bbs_thread_reward/, rows: [], changes: 1 });
+    const r = makeEnv(rules);
+    const body = await jsonOf(await rewardPost(r, { tid: 9, amount: 100, note: '质量好' }));
+    expect(body.code).toBe(Code.OK);
+    expect(r.calls.find((c) => /UPDATE bbs_user SET golds = golds \+ \?/.test(c.sql))?.params).toEqual([100, 2]);
+    expect(modlogActions(r)).toContain('reward');
+    /* 公开奖励账本同步落表（详情页全员可见发放人/金额/备注） */
+    const rewardInsert = r.calls.find((c) => /INSERT INTO bbs_thread_reward/.test(c.sql));
+    expect(rewardInsert).toBeTruthy();
+    expect(rewardInsert?.params).toContain(9); // tid
+    expect(rewardInsert?.params).toContain(2); // author_uid
+    expect(rewardInsert?.params).toContain(100); // gold
+    expect(rewardInsert?.params).toContain('质量好'); // note
+    expect((body.data as { amount: number }).amount).toBe(100);
+  });
+
+  it.each([0, -5, 10001])('reward：金额 %s 非法 → VALIDATION_ERROR', async (amount) => {
+    const rules = baseRules();
+    rules.push(rewardThreadRule({ tid: 9, uid: 2, subject: 'x', firstpid: 80 }));
+    const r = makeEnv(rules);
+    expect((await jsonOf(await rewardPost(r, { tid: 9, amount }))).code).toBe(Code.VALIDATION_ERROR);
+  });
+
+  it('reward：版主 gid=4（非管理组）→ NO_PERMISSION', async () => {
+    const rules = baseRules();
+    rules.find((x) => /bbs_user WHERE uid/.test(x.test.source))!.first = () => ({ ...AUTHOR, gid: 4 });
+    const r = makeEnv(rules);
+    expect((await jsonOf(await rewardPost(r, { tid: 9, amount: 100 }))).code).toBe(Code.NO_PERMISSION);
+  });
+
+  it('reward：主题不存在 → NOT_FOUND', async () => {
+    const rules = baseRules();
+    rules.push(rewardThreadRule(null));
+    const r = makeEnv(rules);
+    expect((await jsonOf(await rewardPost(r, { tid: 99, amount: 100 }))).code).toBe(Code.NOT_FOUND);
+  });
+
+  it('reward：未登录 → NOT_LOGIN', async () => {
+    const r = makeEnv(baseRules());
+    const res = await app.request(
+      '/api/mod/threads/reward',
+      { method: 'POST', headers: { 'content-type': 'application/json', cookie: 'csrf=t', 'x-csrf-token': 't' }, body: JSON.stringify({ tid: 9, amount: 100 }) },
+      r.env as never,
+    );
+    expect((await jsonOf(res)).code).toBe(Code.NOT_LOGIN);
   });
 });

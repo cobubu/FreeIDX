@@ -15,6 +15,7 @@
  */
 import {
   Code,
+  GroupId,
   detectContentLang,
   effectiveBanScope,
   normalizeContentLang,
@@ -26,6 +27,8 @@ import type { D1b, Stmt } from '../../core/db';
 import type { Cache } from '../../core/cache';
 import type { Env } from '../../types/env';
 import { postMessageFmt, MESSAGE_MAX_CHARS } from '../../core/fmt';
+import { paidSummaryNote } from '../../core/i18n';
+import { bumpListEpoch } from '../../core/cache/edge';
 import { forumAccessMod, forumAccessUser, type AccessCtx } from '../../core/access';
 import { forumLangOf, loadForumlist, loadGrouplist, loadSetting, makeAccessCtx } from '../../core/loaders';
 import { CheckStatus, canSeeUnapproved, checkOrNot, hasSeeCheck, shouldBlockUnapproved } from '../../core/check';
@@ -34,13 +37,14 @@ import { isEnabled, loadExtensionsState } from '../../core/extensions/registry';
 import { loadExtConfig } from '../../core/ext-store';
 import { QUICK_REPLY_EXT_ID, QUICK_REPLY_MANIFEST } from '../../extensions/legacy-extensions';
 import { LIGHT_EXT_ID, parseLightConfig } from '../../extensions/light';
-import { grantForPost, postCreditGate, upgradeGroupByCredits } from '../../core/points';
+import { creditDeltaStmts, grantForPost, postCreditGate, upgradeGroupByCredits } from '../../core/points';
 import { NoticeType, noticeQuoteHtml, noticeReplyHtml, noticeSend } from '../../core/notice';
 import { banMessage } from '../../core/ban';
 import { associateAttachments } from '../attach/routes';
 import { localizeRemoteImages } from '../attach/remote';
 import { deleteThreadSeoHtml, generateThreadSeoHtml } from '../seo/generate';
-import { patchRuntime, redactPaidBlocks } from '../shared';
+import { markdownToHtml } from '@freeidx/shared';
+import { patchRuntime, redactHideBlocks, redactPaidBlocks, stripHideMarkers, stripPaidMarkers } from '../shared';
 import type { ApiT } from '../../core/i18n';
 
 export interface WriteDeps {
@@ -81,7 +85,11 @@ export interface ThreadDraft {
   contentBuyType: number;
   tags: unknown;
   lang: unknown;
+  /** 回复奖励金币数（仅 gid∈{1,2} 可设，0=普通帖；0041） */
+  replyGold: number;
   attachAids: number[];
+  /** 本次随帖提交、需标记为「回复可见」的附件 aid（须为 attachAids 子集，associate 时按本 uid+status=0 校验） */
+  replyHideAids: number[];
 }
 
 export interface ReplyDraft {
@@ -89,6 +97,8 @@ export interface ReplyDraft {
   doctype: number;
   quotepid: number;
   attachAids: number[];
+  /** 本次回帖提交、需标记为「回复可见」的附件 aid（须为 attachAids 子集） */
+  replyHideAids: number[];
 }
 
 const now = (): number => Math.floor(Date.now() / 1000);
@@ -171,8 +181,9 @@ export async function emit<N extends EventName>(
   await rt.bus.emit(event, payload);
 }
 
-/** 标签归一（idx_tag 轻量实现）：仅保留 light 扩展「标签定义」内的名称（服务端白名单） */
-function normalizeTags(input: unknown, allowed: Set<string>): string {
+/** 标签归一（idx_tag 轻量实现）：仅保留 light 扩展「标签定义」内的名称（服务端白名单）
+ *  创建与编辑（PUT /api/posts/:pid）共用此口径，避免两条写路径对同一字段给出不同白名单。 */
+export function normalizeTags(input: unknown, allowed: Set<string>): string {
   if (!Array.isArray(input)) return '';
   const out: string[] = [];
   for (const v of input) {
@@ -197,6 +208,34 @@ export function extractImageUrls(message: string): string {
     out.push(src);
   }
   return out.join(',');
+}
+
+/** 付费段标记（与 shared.redactPaidBlocks 同口径） */
+const PAY_BLOCK_RE = /\[ttPay\][\s\S]*?\[\/ttPay\]/i;
+
+/** 付费帖在列表摘要里的占位说明（悬停/展开前也让读者知道内容被隐藏）。
+ *  文案取自服务端词条库（M 构造，10 语言），避免源码里出现硬编码中文触发 i18n 棘轮 */
+export const PAID_SUMMARY_NOTE = paidSummaryNote();
+
+/**
+ * 列表反规范化数据的正文源：**付费主题必须先剥掉 [ttPay] 段**再抽摘要/图片组。
+ * 摘要与 image_urls 是写时定稿、随列表下发给所有人的纯文本，一旦从原始正文抽取，
+ * 未登录/未购者即可在首页读到付费段落（本函数是这道墙的唯一入口，勿在别处直接抽原文）。
+ */
+export function listSource(message: string, contentBuy: number): string {
+  const src = contentBuy > 0 ? redactPaidBlocks(message, false) : stripPaidMarkers(message);
+  /* 回复可见段同样与「读帖的人」相关，摘要列对所有人下发 → 一律剥离，只留免费部分 */
+  return stripHideMarkers(redactHideBlocks(src, false));
+}
+
+/** 列表摘要（thread_summary_word）：付费主题截断到留出占位说明的长度后再补说明 */
+export function summaryOf(message: string, contentBuy: number): string {
+  const body = extractSummary(listSource(message, contentBuy));
+  if (contentBuy > 0 && PAY_BLOCK_RE.test(message)) {
+    const head = body.slice(0, Math.max(0, SUMMARY_STORE_MAX - PAID_SUMMARY_NOTE.length - 1)).trim();
+    return head ? `${head} ${PAID_SUMMARY_NOTE}` : PAID_SUMMARY_NOTE;
+  }
+  return body;
 }
 
 /** 列表摘要存储上限（前台按配置再截断，此处留足余量） */
@@ -310,6 +349,10 @@ export async function createThreadCore(
   const rawBuy = Math.trunc(Number(draft.contentBuy ?? 0));
   const contentBuy = allowsell && Number.isFinite(rawBuy) && rawBuy > 0 ? Math.min(rawBuy, 9_999_999) : 0;
   const contentBuyType = contentBuy > 0 && [1, 2, 3].includes(Number(draft.contentBuyType)) ? Number(draft.contentBuyType) : 1;
+  // 回复奖励帖：仅管理员/超级版主可设，普通用户静默忽略（同收费帖口径）
+  const canStaff = viewer.gid === GroupId.ADMIN || viewer.gid === GroupId.SUPER_MOD;
+  const rawReplyGold = Math.trunc(Number(draft.replyGold ?? 0));
+  const replyGold = canStaff && Number.isFinite(rawReplyGold) && rawReplyGold > 0 ? Math.min(rawReplyGold, 10000) : 0;
   const subject = String(draft.subject ?? '');
   if (!subject.trim()) throw new AppError(Code.VALIDATION_ERROR, t('write.subjectRequired'));
   if (codeLen(subject) > 128) throw new AppError(Code.VALIDATION_ERROR, t('write.subjectTooLong'));
@@ -340,16 +383,18 @@ export async function createThreadCore(
   // 2) 主题（content_buy 随创建同批写入；tags 仅接受后台定义的标签；image_urls ≤9 张）
   const lightCfg = parseLightConfig(await loadExtConfig(deps.cache, deps.db, LIGHT_EXT_ID));
   const tags = normalizeTags(draft.tags, new Set(lightCfg.tags.map((x) => x.name)));
-  const imageUrls = extractImageUrls(message);
-  const summary = extractSummary(message);
+  /* Markdown 主题：列表反规范化数据要从**渲染后的 HTML** 抽取（原文里没有 <img>，标题也没成块） */
+  const renderSrc = doctype === 2 ? markdownToHtml(message) : message;
+  const imageUrls = extractImageUrls(listSource(renderSrc, contentBuy));
+  const summary = summaryOf(renderSrc, contentBuy);
   /* 内容语言（写时定稿）：版块有效语言（自身绑定或继承父版块）非空则强制该语言，
      忽略用户选择与自动检测；否则显式选择优先，再否则按标题+正文自动检测。 */
   const lang = forumLangOf(ctx.forumlist, fid) || normalizeContentLang(draft.lang) || detectContentLang(`${subject} ${message}`);
   const threadR = await deps.db
     .prepare<{ tid: number }>(
-      'INSERT INTO bbs_thread (fid,uid,username,avatar,userip,subject,create_date,last_date,firstpid,lastpid,lastuid,lastusername,content_buy,content_buy_type,tags,image_urls,summary,lang) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING tid',
+      'INSERT INTO bbs_thread (fid,uid,username,avatar,userip,subject,create_date,last_date,firstpid,lastpid,lastuid,lastusername,content_buy,content_buy_type,tags,image_urls,summary,lang,reply_gold) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING tid',
     )
-    .bind(fid, viewer.uid, viewer.username, viewer.avatar, ip, subject, ts, ts, pid, pid, viewer.uid, viewer.username, contentBuy, contentBuyType, tags, imageUrls, summary, lang)
+    .bind(fid, viewer.uid, viewer.username, viewer.avatar, ip, subject, ts, ts, pid, pid, viewer.uid, viewer.username, contentBuy, contentBuyType, tags, imageUrls, summary, lang, replyGold)
     .first<{ tid: number }>();
   const tid = Number(threadR?.tid ?? 0);
   if (!tid) {
@@ -387,8 +432,10 @@ export async function createThreadCore(
   }
 
   await patchRuntime(deps, { threads: 1, todaythreads: 1 });
+  /* 列表代际：游客首页/版块列表立刻换键（否则要等 60s+120s 的边缘缓存窗口） */
+  await bumpListEpoch(deps.cache);
   await deps.cache.del('forumlist');
-  await associateAttachments({ db: deps.db, env: deps.env, uid: viewer.uid, tid, pid, isfirst: true, aids: attachAids });
+  await associateAttachments({ db: deps.db, env: deps.env, uid: viewer.uid, tid, pid, isfirst: true, aids: attachAids, replyHideAids: draft.replyHideAids });
   await emit(core, 'thread:created', { tid, fid, uid: viewer.uid });
   await emit(core, 'post:created', { pid, tid, uid: viewer.uid, isfirst: 1 });
   const gain = await grantForPost(core, { uid: viewer.uid, isfirst: 1, pid, ts });
@@ -416,11 +463,11 @@ export async function createReplyCore(
   if (!tid) throw new AppError(Code.NOT_FOUND, t('common.threadNotFound'));
 
   const thread = await deps.db
-    .prepare<{ fid: number; closed: number; top: number; uid: number; posts: number; subject: string; ok: number }>(
-      'SELECT fid,closed,top,uid,posts,subject,ok FROM bbs_thread WHERE tid = ?',
+    .prepare<{ fid: number; closed: number; top: number; uid: number; posts: number; subject: string; ok: number; reply_gold: number }>(
+      'SELECT fid,closed,top,uid,posts,subject,ok,reply_gold FROM bbs_thread WHERE tid = ?',
     )
     .bind(tid)
-    .first<{ fid: number; closed: number; top: number; uid: number; posts: number; subject: string; ok: number }>();
+    .first<{ fid: number; closed: number; top: number; uid: number; posts: number; subject: string; ok: number; reply_gold: number }>();
   if (!thread) throw new AppError(Code.NOT_FOUND, t('common.threadNotFound'));
   const fid = Number(thread.fid);
   if (!ctx.forumlist[fid]) throw new AppError(Code.NOT_FOUND, t('common.forumNotFound'));
@@ -527,11 +574,32 @@ export async function createReplyCore(
   await deps.db.batch(replyStmts);
 
   await patchRuntime(deps, { posts: 1, todayposts: 1 });
+  await bumpListEpoch(deps.cache);
   await deps.cache.del('forumlist');
   await deps.cache.del(`user:${viewer.uid}`);
-  await associateAttachments({ db: deps.db, env: deps.env, uid: viewer.uid, tid, pid, isfirst: false, aids: attachAids });
+  await associateAttachments({ db: deps.db, env: deps.env, uid: viewer.uid, tid, pid, isfirst: false, aids: attachAids, replyHideAids: draft.replyHideAids });
   await emit(core, 'post:created', { pid, tid, uid: viewer.uid, isfirst: 0 });
-  const gain = await grantForPost(core, { uid: viewer.uid, isfirst: 0, pid, ts });
+  let gain = await grantForPost(core, { uid: viewer.uid, isfirst: 0, pid, ts });
+  /* 回复奖励帖：本帖首次回复（bbs_reply_gold_log 无记录）才发金币，PK(tid,uid) 兜底防重复 */
+  const replyGold = Math.trunc(Number(thread.reply_gold ?? 0));
+  if (replyGold > 0) {
+    const owned = await deps.db
+      .prepare<{ uid: number }>('SELECT uid FROM bbs_reply_gold_log WHERE tid = ? AND uid = ?')
+      .bind(tid, viewer.uid)
+      .first();
+    if (!owned) {
+      const rgStmts: Stmt[] = [
+        deps.db.prepare('INSERT INTO bbs_reply_gold_log (tid,uid,pid,gold,create_date) VALUES (?,?,?,?,?)')
+          .bind(tid, viewer.uid, pid, replyGold, ts) as unknown as Stmt,
+        ...creditDeltaStmts(
+          { db: deps.db },
+          { uid: viewer.uid, creditType: 2, change: replyGold, reason: 'reply', bizKey: `replygold:${tid}:${viewer.uid}`, ts },
+        ),
+      ];
+      await deps.db.batch(rgStmts);
+      gain = `${gain}${gain ? ' ' : ''}${t('credit.gold')}+${replyGold}`;
+    }
+  }
   await upgradeAfterGrant(core, viewer.uid, ctx.grouplist, viewer.gid);
   if (!replyPending) {
     await sendReplyNotices(

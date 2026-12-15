@@ -13,6 +13,7 @@ import { THREAD_LIST_COLS, USER_PUBLIC_COLS, T } from '../../core/db/columns';
 import { cursorCond } from '../../core/db/paginate';
 import { postListAccessFilter, threadListAccessFilter, type AccessCtx } from '../../core/access';
 import { loadForumlist, loadGrouplist, loadViewer, makeAccessCtx } from '../../core/loaders';
+import { ensureUserBadges, getBadgeProgress, getMedalProgress } from '../../core/badge';
 import { core, intParam, avatarAutoOf, type ReadEnv } from '../shared';
 
 /** 在线口径：bbs_session.last_date 距今 15 分钟内（与 /api/online 列表同源表） */
@@ -73,12 +74,19 @@ export function userRoutes(): Hono<ReadEnv> {
     const uid = intParam(c.req.param('uid'));
     const [grouplist, viewer] = await Promise.all([loadGrouplist(cache, db), loadViewer(cache, db, c)]);
     const u = await db
-      .prepare<Record<string, number | string>>(`SELECT ${USER_PUBLIC_COLS} FROM bbs_user WHERE uid = ?`)
+      .prepare<Record<string, number | string>>(`SELECT ${USER_PUBLIC_COLS}, golds FROM bbs_user WHERE uid = ?`)
       .bind(uid)
       .first<Record<string, number | string>>();
     if (!u) throw new AppError(Code.NOT_FOUND, t('common.userNotFound'));
     const group = grouplist[Number(u.gid)];
     const avatarAuto = avatarAutoOf(Number(u.avatar), u.avatar_auto);
+    // 徽章：读时幂等补偿 + 下一档进度（公开主页所有人可见）
+    const golds = Number(u.golds ?? 0);
+    const badges = await ensureUserBadges(db, uid, Number(u.credits), golds);
+    // 经验徽章与金币军职勋章分离：经验进度/最高档只取 kind!=='gold'，避免高等级军职抢占经验 topBadge
+    const expBadges = badges.filter((b) => b.kind !== 'gold');
+    const badgeProgress = await getBadgeProgress(db, uid, Number(u.credits), expBadges);
+    const medalProgress = await getMedalProgress(db, uid, golds, badges);
 
     // online + 社交计数并行取（A 组：A6 在线 / A3 关注）
     const ts = now();
@@ -105,6 +113,16 @@ export function userRoutes(): Hono<ReadEnv> {
         threads: Number(u.threads),
         posts: Number(u.posts),
         credits: Number(u.credits),
+        /** 金币（站长要求个人主页公开可见） */
+        golds: Number(u.golds ?? 0),
+        /** 徽章墙（按档位降序）+ 当前最高徽章 + 下一档进度 */
+        badges,
+        topBadge: badgeProgress.top,
+        badgeProgress,
+        /** 军职勋章（金币链）：勋章墙 + 当前最高 + 下一级金币进度 */
+        medals: badges.filter((b) => b.kind === 'gold'),
+        topMedal: medalProgress.top,
+        medalProgress,
         createDate: Number(u.create_date),
         loginDate: Number(u.login_date),
         online: Number(sess?.last_date ?? 0) > ts - ONLINE_WINDOW,
@@ -115,6 +133,8 @@ export function userRoutes(): Hono<ReadEnv> {
         v: String(u.v ?? '0'),
         /** 主页背景预设编号（'0'=默认 bg-0.png） */
         bgimg: String(u.bgimg ?? '0'),
+        /** 管理员挂的自定义称号（空串 = 不显示） */
+        title: String(u.title ?? ''),
       },
     });
   });

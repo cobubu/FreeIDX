@@ -17,6 +17,9 @@ export class ApiError extends Error {
   constructor(
     public readonly code: number,
     message: string,
+    /** 服务端错误信封里除 code/message 外的附加字段（如余额不足时的 price/balance/short），
+        让调用方能在弹层里说清具体差多少，而不只显示一句「积分不足」 */
+    public readonly extra: Record<string, unknown> = {},
   ) {
     super(message);
     this.name = 'ApiError';
@@ -79,7 +82,10 @@ export function onSessionExpired(fn: () => void): void {
 /** 信封解包（§6.1）：code<0 抛出；data 平铺返回；NOT_LOGIN 顺带触发会话失效通知 */
 function unwrap<T>(body: ApiEnvelope & { data?: T }): T {
   if (body.code === Code.NOT_LOGIN) sessionExpiredNotify?.();
-  if (body.code !== Code.OK) throw new ApiError(body.code, body.message);
+  if (body.code !== Code.OK) {
+    const { code, message, data: _data, ...extra } = body as unknown as { code: number; message: string; data?: unknown };
+    throw new ApiError(code, message, extra);
+  }
   return body.data as T;
 }
 
@@ -185,6 +191,8 @@ interface ThreadCreated {
 interface PostMutationResult {
   pid: number;
   tid: number;
+  /** 本次回帖实际到账的收益后缀（如「金币+5」，后端按是否首次回复/实际发放生成）；空串=无奖励 */
+  gain?: string;
 }
 interface AvatarResult {
   url: string;
@@ -208,9 +216,13 @@ interface UpdatePostReq {
   message: string;
   doctype: number;
   attachAids?: number[];
+  /** 附件级回复可见（仅本次新关联的临时件生效；历史已关联件不支持编辑标记） */
+  replyHideAids?: number[];
   /** 首帖收费设置（仅 allowsell 组且仅首帖生效；0/空数 = 取消收费） */
   contentBuy?: number;
   contentBuyType?: number;
+  /** 首帖标签（与发帖同口径：后台定义的标签白名单；空数组 = 清空；不传 = 不动） */
+  tags?: string[];
 }
 
 export function login(req: LoginReq): Promise<LoginResult> {
@@ -250,6 +262,11 @@ export function deletePost(pid: number): Promise<unknown> {
  * 权限服务端逐条判定（forumAccessMod），返回实际执行条数。 */
 export function modThreads(req: ModThreadsReq): Promise<{ count: number; results: { tid: number; action: string }[] }> {
   return apiSend('POST', '/api/mod/threads', req);
+}
+
+/** 管理员金币奖励：按帖子质量给主题作者发金币（gid∈{1,2}），amount 1..10000，服务端写 modlog 并通知作者 */
+export function rewardThread(req: { tid: number; amount: number; note?: string }): Promise<{ tid: number; uid: number; amount: number }> {
+  return apiSend('POST', '/api/mod/threads/reward', req);
 }
 
 /** 附件上传走 multipart：File → FormData，返回 aid + 预览 URL（图片插入正文用 /api/attachments/:aid/preview） */
