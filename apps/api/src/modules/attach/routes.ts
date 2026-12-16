@@ -527,6 +527,8 @@ export async function associateAttachments(a: AssocArgs): Promise<void> {
     if (!obj || obj.body == null) {
       // R2 对象缺失（GC 提前回收/写入延迟/抖动）：不能把 newKey 写成 status=1 的正式行，
       // 否则该附件永久 404 且再无回收/修复路径。保留 status=0 交由 GC 处理，也不计 images/files。
+      // 正文里的 <img> 此时只剩一个空壳地址（裂图），所以必须留痕：否则线上只会看到「图没了」却说不出原因。
+      console.warn(`[attach:associate] tmp 对象缺失 aid=${r.aid} key=${oldKey}`);
       continue;
     }
     await bucket.put(newKey, obj.body as ArrayBufferView, { httpMetadata: { contentType: 'application/octet-stream' } });

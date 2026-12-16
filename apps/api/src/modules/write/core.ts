@@ -40,7 +40,7 @@ import { grantForPost, postCreditGate, upgradeGroupByCredits } from '../../core/
 import { NoticeType, noticeQuoteHtml, noticeReplyHtml, noticeSend } from '../../core/notice';
 import { banMessage } from '../../core/ban';
 import { associateAttachments } from '../attach/routes';
-import { localizeRemoteImages } from '../attach/remote';
+import { localizeRemoteImages, stripDeadImages } from '../attach/remote';
 import { deleteThreadSeoHtml, generateThreadSeoHtml } from '../seo/generate';
 import { patchRuntime, redactPaidBlocks } from '../shared';
 import type { ApiT } from '../../core/i18n';
@@ -221,9 +221,28 @@ export function extractImageUrls(message: string): string {
   return out.join(',');
 }
 
+/**
+ * 正文里已经写进去的站内附件 aid（`/api/attachments/:aid/preview|download`）：写路径并入关联列表。
+ *
+ * 为什么不能只信客户端传来的 attachAids：草稿恢复、刷新后继续编辑、第三方 HTTP/MCP 客户端都会
+ * 只带正文不带 aid 列表。那些附件于是永远停在 status=0（tid=0）——作者本人能预览，
+ * 其他读者一律 403、24h 后被 GC 删掉，表现就是「发帖后图片全裂」。
+ * 关联时仍按 `uid = 上传者 AND status = 0` 过滤（见 associateAttachments），
+ * 所以把别人的 aid 塞进正文拿不到任何东西。
+ */
+export function extractAttachAids(message: string): number[] {
+  const out: number[] = [];
+  const re = /\/api\/attachments\/(\d+)\/(?:preview|download)\b/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(message))) {
+    const aid = Number(m[1]);
+    if (aid > 0 && !out.includes(aid)) out.push(aid);
+  }
+  return out;
+}
+
 /** 列表摘要存储上限（前台按配置再截断，此处留足余量） */
 const SUMMARY_STORE_MAX = 300;
-
 /** 列表摘要提取（thread_summary_word）：首帖 HTML 去标签 → 纯文本，折叠空白、截断 ≤300 字存 summary 列。
  *  与 extractImageUrls 同为写时定稿的反规范化（列表零 JOIN 直出） */
 export function extractSummary(message: string): string {
@@ -359,10 +378,12 @@ export async function createThreadCore(
     anonAvatar = pickAnonAvatar();
   }
 
-  // 外链图片转存：写时定稿前下载到 R2 并把 src 改写为站内地址（失败保留外链，不阻断发帖）
+  // 外链/内联图片转存：写时定稿前下载到 R2 并把 src 改写为站内地址（失败保留外链，不阻断发帖）
   const localized = await localizeRemoteImages({ db: deps.db, env: deps.env }, { uid: viewer.uid, message });
-  message = localized.message;
-  const attachAids = [...(draft.attachAids ?? []), ...localized.aids];
+  // blob:/file: 是发帖人本页/本机的地址，服务端取不到字节、读者也打不开 → 清掉，避免落库成 alt 裂图
+  message = stripDeadImages(localized.message);
+  // 正文里出现的 aid 一并关联（草稿恢复/外部客户端漏传 attachAids 时，图片否则只对作者可见）
+  const attachAids = [...new Set([...(draft.attachAids ?? []), ...localized.aids, ...extractAttachAids(message)])];
 
   const ts = now();
   const fmt = postMessageFmt({ message, doctype, quotepid: 0 }, viewer.gid);
@@ -531,10 +552,11 @@ export async function createReplyCore(
   const doctype = Number(draft.doctype ?? 0);
   if (codeLen(message) > MESSAGE_MAX_CHARS) throw new AppError(Code.FORM_MESSAGE_TOO_LONG, t('write.contentTooLong'));
 
-  // 外链图片转存：写时定稿前下载到 R2 并把 src 改写为站内地址（失败保留外链，不阻断回帖）
+  // 外链/内联图片转存：写时定稿前下载到 R2 并把 src 改写为站内地址（失败保留外链，不阻断回帖）
   const localized = await localizeRemoteImages({ db: deps.db, env: deps.env }, { uid: viewer.uid, message });
-  message = localized.message;
-  const attachAids = [...(draft.attachAids ?? []), ...localized.aids];
+  message = stripDeadImages(localized.message);
+  // 正文里出现的 aid 一并关联（口径同发主题：否则草稿恢复的回帖图片只对作者可见）
+  const attachAids = [...new Set([...(draft.attachAids ?? []), ...localized.aids, ...extractAttachAids(message)])];
 
   // quotepid 校验：必须存在、已过审且同属本主题，否则归零（不得引用待审/回收楼层正文）
   let quotepid = Number(draft.quotepid ?? 0);
