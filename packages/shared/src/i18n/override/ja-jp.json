@@ -1104,7 +1104,7 @@
   "user_resetpw_on": "パスワード再設定",
   "user_stats_line": "登録 {create_date} · 最終ログイン {login_date} · スレッド {threads} · 投稿 {posts} · ポイント {credits} · IP {create_ip}",
   "user_update_success": "更新に成功しました",
-  "user_username_hint": "最大16文字、空白不可",
+  "user_username_hint": "中国語または英字のみ（中国語は2文字以上、英語は6文字以上）、最大16文字",
   "v_apply_time": "申請日時",
   "v_cert_info": "認証情報",
   "v_confirm_reject": "拒否の備考（空欄可）：",

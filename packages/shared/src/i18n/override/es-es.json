@@ -1103,7 +1103,7 @@
   "user_resetpw_on": "Recuperar clave",
   "user_stats_line": "Registro {create_date} · Último login {login_date} · Temas {threads} · Posts {posts} · Créditos {credits} · IP {create_ip}",
   "user_update_success": "Actualizado correctamente",
-  "user_username_hint": "Hasta 16 caracteres, sin espacios",
+  "user_username_hint": "Solo caracteres chinos o letras inglesas (mínimo 2 caracteres chinos o 6 letras inglesas), hasta 16 caracteres",
   "v_apply_time": "Fecha de la solicitud",
   "v_cert_info": "Información de certificación",
   "v_confirm_reject": "Comentario de rechazo (opcional):",

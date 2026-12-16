@@ -1103,7 +1103,7 @@
   "user_resetpw_on": "找回密码",
   "user_stats_line": "注册 {create_date} · 最近登录 {login_date} · 主题 {threads} · 回帖 {posts} · 积分 {credits} · 注册 IP {create_ip}",
   "user_update_success": "更新成功",
-  "user_username_hint": "最长 16 个字符，不能含空格",
+  "user_username_hint": "仅限中英文，中文至少 2 位、英文至少 6 位，最长 16 位",
   "v_apply_time": "申请时间",
   "v_cert_info": "认证信息",
   "v_confirm_reject": "拒绝备注（可留空）：",

@@ -1862,6 +1862,7 @@ export type ApiKey =
   | 'validate.usernameFormat'
   | 'validate.usernameNoSpace'
   | 'validate.usernameTooLong'
+  | 'validate.usernameTooShort'
   | 'write.approvalWaitReply'
   | 'write.approvalWaitThread'
   | 'write.contentRequired'

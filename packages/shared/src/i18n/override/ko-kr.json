@@ -1103,7 +1103,7 @@
   "user_resetpw_on": "비밀번호 찾기",
   "user_stats_line": "가입 {create_date} · 최근 로그인 {login_date} · 스레드 {threads} · 댓글 {posts} · 포인트 {credits} · IP {create_ip}",
   "user_update_success": "업데이트 성공",
-  "user_username_hint": "최대 16자, 공백 불가",
+  "user_username_hint": "중국어 또는 영문만 가능(중국어 2자 이상, 영어 6자 이상), 최대 16자",
   "v_apply_time": "신청 시간",
   "v_cert_info": "인증 정보",
   "v_confirm_reject": "반려 비고(비워 둘 수 있음):",

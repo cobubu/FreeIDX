@@ -1104,7 +1104,7 @@
   "user_resetpw_on": "Сброс пароля",
   "user_stats_line": "Регистрация {create_date} · Последний вход {login_date} · Темы {threads} · Сообщ. {posts} · Очки {credits} · IP {create_ip}",
   "user_update_success": "Успешно обновлено",
-  "user_username_hint": "До 16 символов, без пробелов",
+  "user_username_hint": "Только китайские или английские буквы (не менее 2 китайских иероглифов или 6 английских букв), до 16 символов",
   "v_apply_time": "Время заявки",
   "v_cert_info": "Данные верификации",
   "v_confirm_reject": "Примечание к отказу (можно оставить пустым):",

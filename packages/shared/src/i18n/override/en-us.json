@@ -1103,7 +1103,7 @@
   "user_resetpw_on": "Password reset",
   "user_stats_line": "Registered {create_date} · Last login {login_date} · Threads {threads} · Posts {posts} · Credits {credits} · IP {create_ip}",
   "user_update_success": "Updated successfully",
-  "user_username_hint": "Up to 16 characters, no spaces",
+  "user_username_hint": "Chinese or English only (at least 2 Chinese characters or 6 English letters), up to 16 characters",
   "v_apply_time": "Applied at",
   "v_cert_info": "Certification info",
   "v_confirm_reject": "Rejection remark (can be empty):",

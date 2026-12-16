@@ -1103,7 +1103,7 @@
   "user_resetpw_on": "Passwort zurücksetzen",
   "user_stats_line": "Registriert {create_date} · Letzte Anmeldung {login_date} · Themen {threads} · Beiträge {posts} · Punkte {credits} · IP {create_ip}",
   "user_update_success": "Erfolgreich aktualisiert",
-  "user_username_hint": "Maximal 16 Zeichen, keine Leerzeichen",
+  "user_username_hint": "Nur chinesische oder englische Buchstaben (mindestens 2 chinesische Zeichen oder 6 englische Buchstaben), maximal 16 Zeichen",
   "v_apply_time": "Beantragt am",
   "v_cert_info": "Verifizierungsinformationen",
   "v_confirm_reject": "Ablehnungskommentar (optional):",

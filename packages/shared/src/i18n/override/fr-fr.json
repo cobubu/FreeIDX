@@ -1103,7 +1103,7 @@
   "user_resetpw_on": "Mot de passe oublié",
   "user_stats_line": "Inscription {create_date} · Dernière connexion {login_date} · Sujets {threads} · Messages {posts} · Crédits {credits} · IP {create_ip}",
   "user_update_success": "Mis à jour avec succès",
-  "user_username_hint": "Jusqu'à 16 caractères, sans espaces",
+  "user_username_hint": "Caractères chinois ou lettres anglaises uniquement (au moins 2 caractères chinois ou 6 lettres anglaises), jusqu’à 16 caractères",
   "v_apply_time": "Date de la demande",
   "v_cert_info": "Informations de certification",
   "v_confirm_reject": "Commentaire de refus (peut être vide) :",
