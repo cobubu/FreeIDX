@@ -1570,6 +1570,7 @@ export type ApiKey =
   | 'attach.fileNotFound'
   | 'attach.groupDownloadDenied'
   | 'attach.insufficientForAttach'
+  | 'attach.logTmpMissing'
   | 'attach.loginForDownload'
   | 'attach.nameRequired'
   | 'attach.tooLarge'
