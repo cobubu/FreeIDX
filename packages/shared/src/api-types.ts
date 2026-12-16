@@ -107,6 +107,8 @@ export interface ThreadListItem {
   uv?: string;
   /** 作者预设头像路径（如 /avatars/7.png；avatar=0 且 avatar_auto 非 '0' 时下发） */
   avatar_auto?: string;
+  /** 匿名发帖（idx_anon_post）：true 时 uid=0 / username=匿名展示名 / avatar_auto=随机预设头像，不链接用户主页 */
+  anonymous?: boolean;
   /** 标签（简蓝主题 idx_tag 轻量实现）：逗号分隔的标签名（≤4），空/缺省 = 无标签 */
   tags?: string;
   /** 列表图片组（thread_summary_pic）：首帖图片地址，逗号分隔（≤9），空/缺省 = 无图 */
@@ -137,6 +139,8 @@ export interface PostReplyItem {
   avatar: number;
   /** 预设头像路径（avatar=0 且 avatar_auto 非 '0' 时下发） */
   avatar_auto?: string;
+  /** 匿名楼层（0035）：uid=0 + 匿名展示名 + 随机预设头像，不链接用户主页 */
+  anonymous?: boolean;
   createDate: number;
   messageFmt: string;
 }
@@ -181,6 +185,8 @@ export interface PostItem {
   v?: string;
   /** 作者预设头像路径（avatar=0 且 avatar_auto 非 '0' 时下发） */
   avatar_auto?: string;
+  /** 匿名楼层（0035）：uid=0 + 匿名展示名 + 随机预设头像，不链接用户主页/不显示 V 标 */
+  anonymous?: boolean;
   isfirst: number;
   doctype: number & (typeof DocType)[keyof typeof DocType];
   quotepid: number;
@@ -285,6 +291,8 @@ export interface BootstrapPayload {
         v?: string;
         /** 预设头像路径（avatar=0 且 avatar_auto 非 '0' 时下发） */
         avatar_auto?: string;
+        /** 匿名发帖可用（idx_anon_post 插件已启用且所在用户组 allowanonymous=1） */
+        allowAnonymous?: boolean;
         /** 主页背景预设编号（'0'=默认 bg-0.png） */
         bgimg?: string;
       })
@@ -401,6 +409,8 @@ export interface GroupRow {
   creditsto: number;
   /** 收费帖权限（tt_credits allowsell）：1=该组可在发帖时设置付费内容 */
   allowsell: number;
+  /** 匿名发帖权限（0035 allowanonymous）：1=该组成员可在插件启用时匿名发帖 */
+  allowanonymous: number;
 }
 
 export interface RegisterReq {
@@ -433,6 +443,10 @@ export interface CreateThreadReq {
   tags?: string[];
   /** 内容语言（zh/en/ja/ko/ru/th/de/fr/es/other）：显式选择优先，缺省由服务端按标题+正文自动检测 */
   lang?: string;
+  /** 匿名发帖（idx_anon_post）：插件启用且所在用户组 allowanonymous=1 时有效，否则返回权限错误 */
+  anonymous?: boolean;
+  /** 匿名展示名（≤20 字；留空使用插件默认匿名名）；仅在 anonymous=true 时生效 */
+  anonName?: string;
 }
 
 export interface CreatePostReq {

@@ -34,6 +34,8 @@ interface RelatedItem {
   fid: number;
   subject: string;
   username: string;
+  /** 匿名主题（0035）：username 为匿名展示名，不参与同作者关联 */
+  anonymous?: boolean;
   posts: number;
   views: number;
   createDate: number;
@@ -102,6 +104,11 @@ function ItemMeta({ item }: { item: RelatedItem }) {
   return (
     <span className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-lt-grey">
       <span className="truncate">{item.username}</span>
+      {item.anonymous && (
+        <span className="shrink-0 rounded-[3px] bg-lt-soft px-1.5 py-0.5 text-[11px] leading-none text-lt-grey">
+          {t('anonymous_badge')}
+        </span>
+      )}
       <span className="inline-flex shrink-0 items-center gap-1" title={t('reply')}>
         <Icon name="comment" className="size-3" />
         <span className="tabular-nums">{item.posts}</span>

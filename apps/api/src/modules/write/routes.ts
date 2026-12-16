@@ -100,6 +100,9 @@ async function createThread(c: Ctx): Promise<Response> {
       tags: (b as { tags?: unknown }).tags,
       lang: (b as { lang?: unknown }).lang,
       attachAids: b.attachAids ?? [],
+      // 匿名发帖（idx_anon_post）：严格布尔口径（1/'1' 兼容外部 JSON 客户端）
+      anonymous: b.anonymous === true || (b.anonymous as unknown) === 1 || (b.anonymous as unknown) === '1',
+      anonName: typeof b.anonName === 'string' ? b.anonName : '',
     },
     ipLongOf(c),
     t,

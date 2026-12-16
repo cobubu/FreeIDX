@@ -172,7 +172,8 @@ CREATE TABLE bbs_group (
   post_check INTEGER NOT NULL DEFAULT 0,
   edit_check INTEGER NOT NULL DEFAULT 0,
   see_check INTEGER NOT NULL DEFAULT 0,
-  allowsell INTEGER NOT NULL DEFAULT 0
+  allowsell INTEGER NOT NULL DEFAULT 0,
+  allowanonymous INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE bbs_kv (
@@ -299,7 +300,10 @@ CREATE TABLE bbs_post (
   quotepid INTEGER NOT NULL DEFAULT 0,
   message TEXT NOT NULL DEFAULT '',
   message_fmt TEXT NOT NULL DEFAULT '',
-  ok INTEGER NOT NULL DEFAULT 1
+  ok INTEGER NOT NULL DEFAULT 1,
+  anonymous INTEGER NOT NULL DEFAULT 0,
+  anon_name TEXT NOT NULL DEFAULT '',
+  anon_avatar TEXT NOT NULL DEFAULT ''
 );
 
 CREATE TABLE bbs_post_like (
@@ -372,7 +376,10 @@ CREATE TABLE bbs_thread (
   tags TEXT NOT NULL DEFAULT '',
   image_urls TEXT NOT NULL DEFAULT '',
   summary TEXT NOT NULL DEFAULT '',
-  lang TEXT NOT NULL DEFAULT ''
+  lang TEXT NOT NULL DEFAULT '',
+  anonymous INTEGER NOT NULL DEFAULT 0,
+  anon_name TEXT NOT NULL DEFAULT '',
+  anon_avatar TEXT NOT NULL DEFAULT ''
 );
 
 CREATE TABLE bbs_thread_top (
