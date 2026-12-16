@@ -36,7 +36,7 @@ import { loadForumlist, loadGrouplist, loadSetting, loadViewer, makeAccessCtx } 
 import { canSeeUnapproved, hasSeeCheck } from '../../core/check';
 import { loadExtConfig } from '../../core/ext-store';
 import { isEnabled, loadExtensionsState } from '../../core/extensions/registry';
-import { anonNameOf, isAnonymous, publicAuthor } from '../../core/anon';
+import { anonNameOf, isAnonymous, loadAnonAuthor, publicAuthor } from '../../core/anon';
 import { IDX_EXT_ID, IDX_MANIFEST } from '../../extensions/legacy-extensions';
 import { core, highlight, intParam, orderCol, totalPageOf, avatarAutoOf, redactPaidBlocks, type ReadEnv } from '../shared';
 
@@ -910,6 +910,11 @@ export function threadRoutes(): Hono<ReadEnv> {
       if (!deferred) void p;
     }
 
+    /* 匿名主题（0035）：作者卡资料按匿名展示名聚合（同用户名的注册用户一并归并统计），
+       与正常用户卡同构；只有 anonymous 主题才多付这 3 条只读查询，非匿名主题零开销。
+       真实作者 uid 不参与：匿名脱敏口径不变（uid=0），这只是「展示名」维度的公开资料。 */
+    const anonAuthor = isAnonymous(thread) ? await loadAnonAuthor(db, grouplist, anonNameOf(thread)) : undefined;
+
     const detail: ThreadDetail = {
       // 主题作者 V 头衔 + 预设头像随行下发（同 usersMap 一次 IN 查询的结果）
       thread: attachAuthorExtras(toThreadItem(thread), usersMap.get(Number(thread.uid))),
@@ -933,6 +938,8 @@ export function threadRoutes(): Hono<ReadEnv> {
       /** 上一篇/下一篇（同版块 tid 邻接；无则 null） */
       prev: prevRow ? { tid: prevRow.tid, subject: prevRow.subject } : null,
       next: nextRow ? { tid: nextRow.tid, subject: nextRow.subject } : null,
+      /* 匿名主题（0035）作者卡资料（同用户名归并）；非匿名主题零残留不下发 */
+      ...(anonAuthor ? { anonAuthor } : {}),
     };
     return ok(c, 'ok', { data: detail });
   });

@@ -209,6 +209,29 @@ export interface PostItem {
   liked: boolean;
 }
 
+/**
+ * 匿名主题作者卡（0035，同用户名归并口径）：
+ * 匿名帖对外按匿名展示名（thread.username = anon_name）呈现为一个「匿名用户」，作者卡与正常用户同构；
+ * 统计（主题数/帖子数）按展示名聚合 —— 同名的匿名帖一并累加（同用户名帖子数量随之增加），
+ * 若站内存在同用户名的注册用户，其 uid/用户组/在线状态/认证头衔与其实名内容统计也一并并入
+ * （真实作者 uid 仍不对外，仅用于权限判定）。
+ */
+export interface AnonAuthor {
+  /** 同用户名注册用户 uid；站内无同名用户时为 0（前端据此决定是否可跳转主页/发私信） */
+  uid: number;
+  gid: number;
+  groupName: string;
+  /** 匿名展示名（与 thread.username 一致） */
+  username: string;
+  /** 主题数：匿名主题数 + 同名用户的实名主题数（ok=1） */
+  threads: number;
+  /** 帖子数：匿名回帖数 + 同名用户的实名回帖数（ok=1，不含首帖） */
+  posts: number;
+  online: boolean;
+  /** 同名注册用户的认证头衔（'0'=未认证；不下发即无 V 标） */
+  v?: string;
+}
+
 /** GET /api/threads/:tid/hot-posts 响应：帖子内「热门回复」卡 */
 export interface HotPostsData {
   /** 按点赞数倒序的热门回复（PostItem 同构，isfirst 恒为 1 或 0，仅首页展示） */
@@ -253,6 +276,8 @@ export interface ThreadDetail {
   prev?: { tid: number; subject: string } | null;
   /** 同版块下一篇（tid 更大者；无则 null 或不下发） */
   next?: { tid: number; subject: string } | null;
+  /** 匿名主题（0035）：作者卡资料（按匿名展示名聚合，仅 anonymous 主题下发；非匿名主题无此字段） */
+  anonAuthor?: AnonAuthor;
 }
 
 /** 收藏者：GET /api/threads/:tid/favoriters */

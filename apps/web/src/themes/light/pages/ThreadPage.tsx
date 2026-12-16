@@ -456,10 +456,19 @@ export function ThreadPage() {
   const author = useQuery({
     queryKey: ['user', opUid],
     queryFn: () => apiGet<UserProfile>(`/api/users/${opUid}`),
-    // 匿名主题（0035）：uid 已脱敏为 0，不请求用户资料（否则既 404 又暴露"有作者可查"）；侧栏改渲染匿名卡
+    // 匿名主题（0035）：uid 已脱敏为 0，不请求用户资料（否则既 404 又暴露"有作者可查"）；
+    // 作者卡资料由详情响应的 anonAuthor（按匿名展示名聚合）提供，前端渲染同一张用户卡
     enabled: Boolean(th) && isWide && !th?.anonymous,
   });
   const au = author.data;
+  /* 匿名主题（0035）：作者卡与正常用户同构 —— 展示名/头像沿用匿名身份（thread.username / avatar_auto），
+     资料与统计取 detail.anonAuthor（服务端按匿名展示名聚合：同名匿名帖累加，同用户名的注册用户一并归并，
+     所以同用户名时帖子数/主题数随之增加）。非匿名主题仍走 /api/users/:uid。
+     卡片 uid：有同名注册用户时用其 uid（可跳主页/发私信），否则 0（不渲染跳转链接）。 */
+  const anonAuthor = d?.anonAuthor;
+  const cardAuthor = th?.anonymous ? anonAuthor : au;
+  const cardUid = th?.anonymous ? (anonAuthor?.uid ?? 0) : (th?.uid ?? 0);
+  const authorV = th?.anonymous ? (anonAuthor?.v ?? '0') : (th?.uv ?? '0');
 
   const mutateList = (fn: (list: PostItem[]) => PostItem[]) => {
     const prev = qc.getQueryData<ThreadDetail>(queryKey);
@@ -886,30 +895,30 @@ export function ThreadPage() {
                     {th.subject}
                   </h1>
                   <div className="mt-2 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-lt-grey">
-                    {th.anonymous ? (
-                      <>
-                        <span className="shrink-0">
-                          {/* 匿名主题（0035）：随机预设头像 + 匿名展示名，不链用户主页、不显示 V 标 */}
-                          <Avatar uid={0} avatar={0} username={th.username} size={1} preset={th.avatar_auto} />
+                    {/* 作者行：匿名主题与正常用户同构 —— 匿名展示名 + 随机头像，无「匿名」标记；
+                        有同名注册用户时卡片 uid 指向该用户（可点进主页），否则纯展示不渲染链接 */}
+                    {cardUid > 0 ? (
+                      <Link to={`/user/${cardUid}`} aria-label={th.username} className="shrink-0">
+                        {/* 加V认证徽章（主贴作者头像右下角 V 标，title=头衔） */}
+                        <span className="relative inline-block">
+                          <Avatar uid={cardUid} avatar={th.avatar} username={th.username} size={1} preset={th.avatar_auto} />
+                          <VBadge v={authorV} size={1} />
                         </span>
-                        <span className="text-sm font-medium text-foreground">{th.username}</span>
-                        <span className="rounded-[3px] bg-lt-soft px-1.5 py-0.5 text-[11px] leading-none text-lt-grey">
-                          {t('anonymous_badge')}
-                        </span>
-                      </>
+                      </Link>
                     ) : (
-                      <>
-                        <Link to={`/user/${th.uid}`} aria-label={th.username} className="shrink-0">
-                          {/* 加V认证徽章（主贴作者头像右下角 V 标，title=头衔） */}
-                          <span className="relative inline-block">
-                            <Avatar uid={th.uid} avatar={th.avatar} username={th.username} size={1} />
-                            <VBadge v={th.uv} size={1} />
-                          </span>
-                        </Link>
-                        <Link className="text-sm font-medium text-foreground transition-colors hover:text-brand" to={`/user/${th.uid}`}>
-                          {th.username}
-                        </Link>
-                      </>
+                      <span className="shrink-0">
+                        <span className="relative inline-block">
+                          <Avatar uid={0} avatar={0} username={th.username} size={1} preset={th.avatar_auto} />
+                          <VBadge v={authorV} size={1} />
+                        </span>
+                      </span>
+                    )}
+                    {cardUid > 0 ? (
+                      <Link className="text-sm font-medium text-foreground transition-colors hover:text-brand" to={`/user/${cardUid}`}>
+                        {th.username}
+                      </Link>
+                    ) : (
+                      <span className="text-sm font-medium text-foreground">{th.username}</span>
                     )}
                     <span>·</span>
                     <span>
@@ -1312,12 +1321,26 @@ export function ThreadPage() {
         <aside className="hidden w-[285px] shrink-0 self-start lg:sticky lg:top-[83px] lg:z-10 lg:block">
           {th && (
             <>
-              {th.anonymous ? (
-                /* 匿名主题（0035）：作者卡只展示匿名身份，不显示 uid/用户组/统计/在线态/私信入口 */
-                <section className="zh-card mb-4 overflow-hidden">
-                  <div className="h-[80px] w-full bg-[url(/theme-light/bg-0.webp)] bg-cover bg-center" />
-                  <div className="relative -mt-[25px] px-4 pb-4 text-center">
-                    <div className="flex flex-col items-center">
+              {/* 作者卡：匿名主题（0035）与正常用户同构 —— 匿名展示名 + 随机预设头像；
+                  资料/统计取 anonAuthor（同用户名归并：同名匿名帖累加，同用户名的注册用户一并并入）；
+                  不再渲染「匿名」徽章与隐藏提示，有同名注册用户时（cardUid>0）头像/用户名可点进主页 */}
+              <section className="zh-card mb-4 overflow-hidden">
+                {/* .index-siteInfo-bg：80px 背景图（bg-0.webp，cover/center） */}
+                <div className="h-[80px] w-full bg-[url(/theme-light/bg-0.webp)] bg-cover bg-center" />
+                <div className="relative -mt-[25px] px-4 pb-4 text-center">
+                  <div className="flex flex-col items-center">
+                    {cardUid > 0 ? (
+                      <Link to={`/user/${cardUid}`} aria-label={th.username}>
+                        <Avatar
+                          uid={cardUid}
+                          avatar={th.avatar}
+                          username={th.username}
+                          dim="64px"
+                          preset={th.avatar_auto}
+                          className="border-[3px] border-white bg-card"
+                        />
+                      </Link>
+                    ) : (
                       <Avatar
                         uid={0}
                         avatar={0}
@@ -1326,67 +1349,54 @@ export function ThreadPage() {
                         preset={th.avatar_auto}
                         className="border-[3px] border-white bg-card"
                       />
-                      <span className="mt-2 max-w-full truncate text-sm font-bold text-foreground">{th.username}</span>
-                      <div className="mt-1.5 flex flex-wrap items-center justify-center gap-1">
-                        <span className="inline-flex rounded-[3px] bg-brand px-1.5 py-0.5 text-[12px] leading-none text-white">
-                          {t('anonymous_badge')}
-                        </span>
-                      </div>
-                      <p className="mt-3 text-xs leading-5 text-lt-grey">{t('anonymous_card_hint')}</p>
-                    </div>
-                  </div>
-                </section>
-              ) : (
-                <section className="zh-card mb-4 overflow-hidden">
-                  {/* .index-siteInfo-bg：80px 背景图（bg-0.webp，cover/center） */}
-                  <div className="h-[80px] w-full bg-[url(/theme-light/bg-0.webp)] bg-cover bg-center" />
-                  <div className="relative -mt-[25px] px-4 pb-4 text-center">
-                    <div className="flex flex-col items-center">
-                      <Link to={`/user/${th.uid}`} aria-label={th.username}>
-                        <Avatar uid={th.uid} avatar={th.avatar} username={th.username} dim="64px" className="border-[3px] border-white bg-card" />
-                      </Link>
-                      <Link to={`/user/${th.uid}`} className="mt-2 max-w-full truncate text-sm font-bold text-foreground hover:text-brand">
+                    )}
+                    {cardUid > 0 ? (
+                      <Link to={`/user/${cardUid}`} className="mt-2 max-w-full truncate text-sm font-bold text-foreground hover:text-brand">
                         {th.username}
                       </Link>
-                      <div className="mt-1.5 flex flex-wrap items-center justify-center gap-1">
-                        <span className="inline-flex rounded-[3px] bg-brand px-1.5 py-0.5 text-[12px] leading-none text-white">
-                          {t('uid')}:{th.uid}
-                        </span>
-                        {au?.groupName && (
-                          <span className="inline-flex rounded-[3px] bg-[#00b8d8] px-1.5 py-0.5 text-[12px] leading-none text-white">
-                            {gn(au.gid, au.groupName)}
-                          </span>
-                        )}
-                      </div>
-                      {/* A6 在线态（bbs_session 15min 窗口，服务端下发） */}
-                      {au?.online && (
-                        <span className="mt-1.5 inline-flex items-center gap-1 text-[11px] text-[#00b96b]">
-                          <span className="size-1.5 rounded-full bg-[#00b96b]" />
-                          {t('online_now')}
+                    ) : (
+                      <span className="mt-2 max-w-full truncate text-sm font-bold text-foreground">{th.username}</span>
+                    )}
+                    <div className="mt-1.5 flex flex-wrap items-center justify-center gap-1">
+                      <span className="inline-flex rounded-[3px] bg-brand px-1.5 py-0.5 text-[12px] leading-none text-white">
+                        {t('uid')}:{cardUid}
+                      </span>
+                      {cardAuthor?.groupName && (
+                        <span className="inline-flex rounded-[3px] bg-[#00b8d8] px-1.5 py-0.5 text-[12px] leading-none text-white">
+                          {gn(cardAuthor.gid, cardAuthor.groupName)}
                         </span>
                       )}
                     </div>
-                    <div className="mt-3 grid grid-cols-3 gap-2 border-t border-zh-line pt-3">
-                      {(
-                        [
-                          [t('threads'), au?.threads ?? 0],
-                          [t('posts'), au?.posts ?? 0],
-                          [t('create_rank'), th.uid],
-                        ] as const
-                      ).map(([label, value]) => (
-                        <div key={label} className="text-center">
-                          <div className="text-xs text-lt-grey">{label}</div>
-                          <b className="tabular-nums text-foreground">{value}</b>
-                        </div>
-                      ))}
-                    </div>
-                    {/* （作者卡统计下方） */}
-                    <div className="mt-3">
-                      <PmButton uid={th.uid} username={th.username} block />
-                    </div>
+                    {/* A6 在线态（bbs_session 15min 窗口，服务端下发；匿名主题同名用户同口径） */}
+                    {cardAuthor?.online && (
+                      <span className="mt-1.5 inline-flex items-center gap-1 text-[11px] text-[#00b96b]">
+                        <span className="size-1.5 rounded-full bg-[#00b96b]" />
+                        {t('online_now')}
+                      </span>
+                    )}
                   </div>
-                </section>
-              )}
+                  <div className="mt-3 grid grid-cols-3 gap-2 border-t border-zh-line pt-3">
+                    {(
+                      [
+                        [t('threads'), cardAuthor?.threads ?? 0],
+                        [t('posts'), cardAuthor?.posts ?? 0],
+                        [t('create_rank'), cardUid],
+                      ] as const
+                    ).map(([label, value]) => (
+                      <div key={label} className="text-center">
+                        <div className="text-xs text-lt-grey">{label}</div>
+                        <b className="tabular-nums text-foreground">{value}</b>
+                      </div>
+                    ))}
+                  </div>
+                  {/* （作者卡统计下方）：匿名身份没有同名注册用户（uid=0）时无法发私信，不渲染入口 */}
+                  {cardUid > 0 && (
+                    <div className="mt-3">
+                      <PmButton uid={cardUid} username={th.username} block />
+                    </div>
+                  )}
+                </div>
+              </section>
               {/* 文章目录（toc 插件：右栏作者卡下方；停用/标题不足时零残留，仅第 1 页有首帖） */}
               <ThreadToc sourceId="thread-first-post" post={op} />
               {/* 插入代码 thread_user_after_htm：侧栏「关于盘主」卡之后 */}
@@ -1519,12 +1529,12 @@ export function ThreadPage() {
             <h4 className="text-lg font-semibold text-[#2997f7]">{th.subject}</h4>
             <div className="flex items-center justify-center gap-2">
               <Avatar
-                uid={th.uid}
+                uid={cardUid}
                 avatar={th.avatar}
                 username={th.username}
                 dim="60px"
                 radius="lg"
-                preset={th.anonymous ? th.avatar_auto : undefined}
+                preset={th.avatar_auto}
               />
               <span>{th.username}</span>
             </div>
@@ -1642,15 +1652,8 @@ export function ThreadPage() {
             <div className="max-h-[60vh] overflow-y-auto">
               {/* head：该楼层本身（#楼主） */}
               <div className="flex items-start gap-2.5 border-b border-zh-line pb-3">
-                {replyHead.anonymous ? (
-                  <span className="shrink-0">
-                    {replyHead.avatar_auto ? (
-                      <img src={replyHead.avatar_auto} alt={replyHead.username} className="size-10 rounded-full object-cover" />
-                    ) : (
-                      <Avatar uid={0} avatar={0} username={replyHead.username} size={3} />
-                    )}
-                  </span>
-                ) : (
+                {/* 作者信息与正常用户同构（匿名楼层不显示「匿名」标记；uid=0 时不渲染主页链接） */}
+                {replyHead.uid > 0 ? (
                   <Link to={`/user/${replyHead.uid}`} aria-label={replyHead.username} onClick={() => setRepliesPid(null)} className="shrink-0">
                     {replyHead.avatar_auto ? (
                       <img src={replyHead.avatar_auto} alt={replyHead.username} className="size-10 rounded-full object-cover" />
@@ -1658,17 +1661,18 @@ export function ThreadPage() {
                       <Avatar uid={replyHead.uid} avatar={replyHead.avatar} username={replyHead.username} size={3} />
                     )}
                   </Link>
+                ) : (
+                  <span className="shrink-0">
+                    {replyHead.avatar_auto ? (
+                      <img src={replyHead.avatar_auto} alt={replyHead.username} className="size-10 rounded-full object-cover" />
+                    ) : (
+                      <Avatar uid={0} avatar={0} username={replyHead.username} size={3} />
+                    )}
+                  </span>
                 )}
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center justify-between gap-2 text-xs text-lt-grey">
-                    {replyHead.anonymous ? (
-                      <span className="flex items-center gap-1 font-bold text-lt-grey">
-                        {replyHead.username}
-                        <span className="rounded-[3px] bg-lt-soft px-1.5 py-0.5 text-[11px] font-normal leading-none">
-                          {t('anonymous_badge')}
-                        </span>
-                      </span>
-                    ) : (
+                    {replyHead.uid > 0 ? (
                       <Link
                         to={`/user/${replyHead.uid}`}
                         className="font-bold text-lt-grey transition-colors hover:text-brand"
@@ -1676,6 +1680,8 @@ export function ThreadPage() {
                       >
                         {replyHead.username}
                       </Link>
+                    ) : (
+                      <span className="font-bold text-lt-grey">{replyHead.username}</span>
                     )}
                     <span>
                       {fmtDate(replyHead.createDate)} · {t('landlord_label')}
@@ -1688,15 +1694,7 @@ export function ThreadPage() {
                 <ul className="m-0 list-none p-0">
                   {replyItems.map((x) => (
                     <li key={x.pid} className="mt-3 flex items-start gap-2.5 border-b border-zh-line pb-3 last:border-b-0">
-                      {x.anonymous ? (
-                        <span className="shrink-0">
-                          {x.avatar_auto ? (
-                            <img src={x.avatar_auto} alt={x.username} className="size-10 rounded-full object-cover" />
-                          ) : (
-                            <Avatar uid={0} avatar={0} username={x.username} size={3} />
-                          )}
-                        </span>
-                      ) : (
+                      {x.uid > 0 ? (
                         <Link to={`/user/${x.uid}`} aria-label={x.username} onClick={() => setRepliesPid(null)} className="shrink-0">
                           {x.avatar_auto ? (
                             <img src={x.avatar_auto} alt={x.username} className="size-10 rounded-full object-cover" />
@@ -1704,18 +1702,19 @@ export function ThreadPage() {
                             <Avatar uid={x.uid} avatar={x.avatar} username={x.username} size={3} />
                           )}
                         </Link>
+                      ) : (
+                        <span className="shrink-0">
+                          {x.avatar_auto ? (
+                            <img src={x.avatar_auto} alt={x.username} className="size-10 rounded-full object-cover" />
+                          ) : (
+                            <Avatar uid={0} avatar={0} username={x.username} size={3} />
+                          )}
+                        </span>
                       )}
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center justify-between gap-2 text-xs text-lt-grey">
                           <span className="flex min-w-0 items-center gap-1">
-                            {x.anonymous ? (
-                              <span className="flex items-center gap-1 truncate font-bold text-lt-grey">
-                                {x.username}
-                                <span className="rounded-[3px] bg-lt-soft px-1.5 py-0.5 text-[11px] font-normal leading-none">
-                                  {t('anonymous_badge')}
-                                </span>
-                              </span>
-                            ) : (
+                            {x.uid > 0 ? (
                               <Link
                                 to={`/user/${x.uid}`}
                                 className="truncate font-bold text-lt-grey transition-colors hover:text-brand"
@@ -1723,6 +1722,8 @@ export function ThreadPage() {
                               >
                                 {x.username}
                               </Link>
+                            ) : (
+                              <span className="truncate font-bold text-lt-grey">{x.username}</span>
                             )}
                             <Icon name="reply" className="size-3 shrink-0" />
                             <span className="truncate">{replyHead.username}</span>

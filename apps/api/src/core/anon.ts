@@ -9,6 +9,8 @@
  *  - 匿名关系写入后永久有效：插件日后停用也不回退（已发布的匿名帖继续匿名）。
  */
 import { t0 } from './i18n';
+import type { AnonAuthor } from '@freeidx/shared';
+import type { D1b } from './db';
 
 /** 站内预设头像张数（apps/web/public/avatars/0..56.png，与 my/routes 的预设白名单一致） */
 export const ANON_AVATAR_PRESET_COUNT = 57;
@@ -91,5 +93,63 @@ export function publicAuthor(
     avatar: 0,
     anonymous: true,
     ...(avatarAuto ? { avatar_auto: avatarAuto } : {}),
+  };
+}
+
+/** 在线口径：bbs_session.last_date 距今 15 分钟内（与 /api/users/:uid、/api/online 同源同窗） */
+const ANON_ONLINE_WINDOW = 900;
+
+/**
+ * 匿名主题作者卡资料（「同用户名归并」口径）：
+ *  - 匿名内容按匿名展示名（anon_name）聚合：主题数 = 匿名主题数、帖子数 = 匿名回帖数（不含首帖）；
+ *  - 站内若存在同用户名的注册用户（bbs_user.username === 匿名展示名），把该用户的
+ *    uid / gid / 用户组 / 在线态 / V 头衔并入，其实名主题与实名回帖统计也累加进同一份数字
+ *    ——「遇到同用户名的」时统计一并增加，卡片与正常用户完全同构；
+ *  - 没有同名用户时 uid=0 / gid=0 / groupName='' / online=false，前端仍按同一张作者卡渲染。
+ *
+ * 只统计公开可见（ok=1）的内容；真实作者 uid 不参与查询（匿名帖的 bbs_thread.uid/bbs_post.uid
+ * 仍只用于权限与积分判定，绝不对外）。
+ */
+export async function loadAnonAuthor(
+  db: D1b,
+  grouplist: Record<number, Record<string, number | string>>,
+  rawName: string | null | undefined,
+): Promise<AnonAuthor> {
+  const name = anonNameOf({ anon_name: rawName });
+  const ts = Math.floor(Date.now() / 1000);
+  const [user, counts, sess] = await Promise.all([
+    db
+      .prepare<{ uid: number; gid: number; v: string }>('SELECT uid,gid,v FROM bbs_user WHERE username = ?')
+      .bind(name)
+      .first<{ uid: number; gid: number; v: string }>(),
+    db
+      .prepare<{ anon_threads: number; anon_posts: number; user_threads: number; user_posts: number }>(
+        `SELECT
+          (SELECT COUNT(*) FROM bbs_thread WHERE anonymous = 1 AND anon_name = ? AND ok = 1) AS anon_threads,
+          (SELECT COUNT(*) FROM bbs_post WHERE anonymous = 1 AND anon_name = ? AND isfirst = 0 AND ok = 1) AS anon_posts,
+          (SELECT COUNT(*) FROM bbs_thread WHERE anonymous = 0 AND uid = (SELECT uid FROM bbs_user WHERE username = ?) AND ok = 1) AS user_threads,
+          (SELECT COUNT(*) FROM bbs_post WHERE anonymous = 0 AND isfirst = 0 AND ok = 1 AND uid = (SELECT uid FROM bbs_user WHERE username = ?)) AS user_posts`,
+      )
+      .bind(name, name, name, name)
+      .first<{ anon_threads: number; anon_posts: number; user_threads: number; user_posts: number }>(),
+    db
+      .prepare<{ last_date: number }>(
+        'SELECT last_date FROM bbs_session WHERE uid = (SELECT uid FROM bbs_user WHERE username = ?) ORDER BY last_date DESC LIMIT 1',
+      )
+      .bind(name)
+      .first<{ last_date: number }>(),
+  ]);
+  const uid = user ? Number(user.uid) : 0;
+  const gid = uid > 0 ? Number(user?.gid ?? 0) : 0;
+  const v = uid > 0 ? String(user?.v ?? '0') : '0';
+  return {
+    uid,
+    gid,
+    groupName: uid > 0 ? String(grouplist[gid]?.name ?? '') : '',
+    username: name,
+    threads: Number(counts?.anon_threads ?? 0) + Number(counts?.user_threads ?? 0),
+    posts: Number(counts?.anon_posts ?? 0) + Number(counts?.user_posts ?? 0),
+    online: Number(sess?.last_date ?? 0) > ts - ANON_ONLINE_WINDOW,
+    ...(v !== '0' ? { v } : {}),
   };
 }

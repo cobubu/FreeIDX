@@ -34,16 +34,6 @@ export interface ThreadPageData {
 
 /** 关键词高亮见 components/Highlight.tsx（与搜索页共用唯一实现） */
 
-/** 匿名发帖标记（idx_anon_post）：列表里匿名主题的作者名旁显示，提示非实名用户 */
-function AnonBadge() {
-  const t = useT();
-  return (
-    <span className="inline-flex shrink-0 items-center rounded-[3px] bg-lt-soft px-1.5 py-0.5 text-[11px] leading-none text-lt-grey">
-      {t('anonymous_badge')}
-    </span>
-  );
-}
-
 /** 置顶徽章（top=3 全站 jb-pink / top∈1..2 本版 jb-yellow） */
 function TopBadge({ top }: { top: number }) {
   const t = useT();
@@ -332,15 +322,13 @@ export function ThreadList(props: {
             <Row key={th.tid} {...rowProps}>
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-1.5 text-xs text-lt-grey">
-                  {th.anonymous ? (
-                    <span className="flex shrink-0 items-center gap-1 text-lt-grey">
-                      {th.username}
-                      <AnonBadge />
-                    </span>
-                  ) : (
+                  {/* 匿名主题（0035）与正常用户同构：不显示「匿名」标记，uid=0 时不渲染主页链接 */}
+                  {th.uid > 0 ? (
                     <Link className="transition-colors hover:text-brand" to={`/user/${th.uid}`}>
                       {th.username}
                     </Link>
+                  ) : (
+                    <span className="text-lt-grey">{th.username}</span>
                   )}
                   <span className="truncate">{fmtDate(th.createDate)}</span>
                   {light.threadForumName && (
@@ -379,17 +367,21 @@ export function ThreadList(props: {
           /* 样式 3：左头像 + 标题 + 底部单行（版块浅底 chip + 作者 + 最后回复）+ 右侧评论数 */
           return (
             <Row key={th.tid} {...rowProps}>
-              {th.anonymous ? (
-                <span className="shrink-0">
-                  <Avatar uid={0} avatar={0} username={th.username} size={3} radius="soft" preset={th.avatar_auto} />
-                </span>
-              ) : (
+              {/* 匿名主题（0035）与正常用户同构：不显示「匿名」标记；uid=0 时不渲染主页链接 */}
+              {th.uid > 0 ? (
                 <Link to={`/user/${th.uid}`} aria-label={th.username} className="shrink-0">
                   <span className="relative inline-block">
-                    <Avatar uid={th.uid} avatar={th.avatar} username={th.username} size={3} radius="soft" />
+                    <Avatar uid={th.uid} avatar={th.avatar} username={th.username} size={3} radius="soft" preset={th.avatar_auto} />
                     <VBadge v={th.uv} size={3} />
                   </span>
                 </Link>
+              ) : (
+                <span className="shrink-0">
+                  <span className="relative inline-block">
+                    <Avatar uid={0} avatar={0} username={th.username} size={3} radius="soft" preset={th.avatar_auto} />
+                    <VBadge v={th.uv} size={3} />
+                  </span>
+                </span>
               )}
               <div className="min-w-0 flex-1">
                 <div className="flex min-w-0 items-center gap-1.5">
@@ -410,15 +402,12 @@ export function ThreadList(props: {
                   <Link to={`/forum/${th.fid}`} className="shrink-0 truncate rounded-[3px] bg-lt-soft px-1.5 py-0.5 transition-colors hover:text-brand">
                     {t('forum_label')}
                   </Link>
-                  {th.anonymous ? (
-                    <span className="flex shrink-0 items-center gap-1 text-lt-grey">
-                      {th.username}
-                      <AnonBadge />
-                    </span>
-                  ) : (
+                  {th.uid > 0 ? (
                     <Link className="shrink-0 transition-colors hover:text-brand" to={`/user/${th.uid}`}>
                       {th.username}
                     </Link>
+                  ) : (
+                    <span className="shrink-0 text-lt-grey">{th.username}</span>
                   )}
                   {light.threadLastReply && th.lastuid > 0 && (
                     <span className="min-w-0 truncate">
@@ -438,17 +427,21 @@ export function ThreadList(props: {
            + 摘要 + 图片组 */
         return (
           <Row key={th.tid} {...rowProps}>
-            {th.anonymous ? (
-              <span className="shrink-0">
-                <Avatar uid={0} avatar={0} username={th.username} size={3} radius="soft" preset={th.avatar_auto} />
-              </span>
-            ) : (
+            {/* 匿名主题（0035）与正常用户同构：不显示「匿名」标记；uid=0 时不渲染主页链接 */}
+            {th.uid > 0 ? (
               <Link to={`/user/${th.uid}`} aria-label={th.username} className="shrink-0">
                 <span className="relative inline-block">
-                  <Avatar uid={th.uid} avatar={th.avatar} username={th.username} size={3} radius="soft" />
+                  <Avatar uid={th.uid} avatar={th.avatar} username={th.username} size={3} radius="soft" preset={th.avatar_auto} />
                   <VBadge v={th.uv} size={3} />
                 </span>
               </Link>
+            ) : (
+              <span className="shrink-0">
+                <span className="relative inline-block">
+                  <Avatar uid={0} avatar={0} username={th.username} size={3} radius="soft" preset={th.avatar_auto} />
+                  <VBadge v={th.uv} size={3} />
+                </span>
+              </span>
             )}
             <div className="min-w-0 flex-1">
               {/* 首行：标题 + 状态图标 + 标签 + 新帖标记 + 置顶 */}
@@ -469,15 +462,12 @@ export function ThreadList(props: {
               {/* 次行：版块 · 发布人 · 发布时间 · 最后回复 | 阅读/回复 */}
               <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-lt-grey">
                 {light.threadForumName && <ForumChip th={th} forum={forumMap.get(th.fid)} />}
-                {th.anonymous ? (
-                  <span className="flex shrink-0 items-center gap-1 text-lt-grey">
-                    {th.username}
-                    <AnonBadge />
-                  </span>
-                ) : (
+                {th.uid > 0 ? (
                   <Link className="shrink-0 transition-colors hover:text-brand" to={`/user/${th.uid}`}>
                     {th.username}
                   </Link>
+                ) : (
+                  <span className="shrink-0 text-lt-grey">{th.username}</span>
                 )}
                 <span className="shrink-0">{fmtDate(th.createDate)}</span>
                 {light.threadLastReply && th.lastuid > 0 && (
