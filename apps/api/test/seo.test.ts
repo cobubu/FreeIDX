@@ -377,6 +377,31 @@ describe('newPageMeta 默认值（核心保底字段）', () => {
     const f2 = newPageMeta('forum', 'http://x/forum/1', setting, { fid: 1, seoTitle: '版块' });
     expect(f2.title).toBe('版块 - S');
   });
+  it('标题定位短语优先于站点描述；未配置时按视觉宽度截取描述（不再硬切到 24 字）；多语言按站点语言取词', () => {
+    const base = { sitename: 'FreeIDX', brief: '', desc: '分享各种免费资源信息！免费领取 AI 大模型 Token、服务器、域名', lang: 'zh-cn' } as SiteSetting;
+    const withOwn = newPageMeta('index', 'http://x/', { ...base, titleTagline: '免费领取 AI 大模型 Token、服务器、域名' });
+    expect(withOwn.title).toBe('FreeIDX - 免费领取 AI 大模型 Token、服务器、域名');
+    const fallback = newPageMeta('index', 'http://x/', base);
+    expect(fallback.title).toBe('FreeIDX - 分享各种免费资源信息！免费领取 AI 大模型 Token');
+    const en = newPageMeta('index', 'http://x/', {
+      ...base,
+      desc: 'Claim free AI model tokens, servers, domains, games and software, course materials and more!',
+    });
+    expect(en.title).toBe('FreeIDX - Claim free AI model tokens, servers, domains');
+    const localized = newPageMeta('index', 'http://x/', {
+      ...base,
+      lang: 'en-us',
+      titleTagline: '中文定位',
+      titleTaglineI18n: { 'en-us': 'Free AI model tokens' },
+    });
+    expect(localized.title).toBe('FreeIDX - Free AI model tokens');
+    const long = newPageMeta('index', 'http://x/', {
+      ...base,
+      titleTagline: '免费领取 AI 大模型 Token、服务器、域名、云主机、数据库与更多开发者福利',
+    });
+    expect(long.title).not.toContain('开发者福利');
+    expect(long.title.endsWith('、')).toBe(false);
+  });
   it('theme 独立 description 优先于站点描述；og:image 缺省回落默认分享图', () => {
     const t = newPageMeta('thread', 'http://x/thread/1', setting, { tid: 1, seoTitle: 'T', description: '独立摘要' });
     expect(t.description).toBe('独立摘要');
