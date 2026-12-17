@@ -59,13 +59,9 @@ export function bootstrapRoutes(): Hono<ReadEnv> {
         /* 公告多语言（0028）**不下发**：只有版块页用它，而版块页自己的
            GET /api/forums/:fid/threads 已随 forum 对象带上 announcementI18n
            （见 modules/thread/routes.ts）。让全站每次 bootstrap 都背 15KB 没有意义。 */
-        /* SEO 标题/关键词只下发**单值**，不下发 10 语言映射（0028）：
-           - 前端全站零引用（页面标题由 Layout 用站点标题统一设置，版块页不覆盖）；
-           - SEO 产物由 prerender 直接查库生成，且固定按站点语言取词
-             （modules/seo/core.ts），10 个语言里只有 1 个会进 HTML。
-           单值保留是因为量极小（合计 ~1KB），给主题留一个「页面标题」的取词入口。 */
-        seoTitle: f.seo_title,
-        seoKeywords: f.seo_keywords,
+        /* seoTitle / seoKeywords 不再下发：前端全站零引用，SEO 产物由 prerender 直接查库
+           按站点语言生成（modules/seo/core.ts），bootstrap 每次首屏少背 ~2.5KB 原始 JSON。
+           主题若需要可从版块页接口或 SEO 产物取词。 */
         /* 二级版块：上级版块 fid，0 = 一级版块（前端据此归并二级导航） */
         parentFid: f.parent_fid,
         /* 生效内容语言（0024，已含父版块继承）：非空时发帖页锁定语言选择，服务端强制该语言 */

@@ -9,7 +9,7 @@
  */
 import { Hono } from 'hono';
 import type { Context } from 'hono';
-import { Code, PageSize, normalizeContentLang, normForumNameI18n, normNameI18n, type AttachItem, type FavoriterItem, type PostItem, type PostReplyItem, type SearchUserHit, type ThreadListItem, type ThreadDetail } from '@freeidx/shared';
+import { AVAILABLE_LOCALES, Code, PageSize, normalizeContentLang, normForumNameI18n, normNameI18n, type AttachItem, type FavoriterItem, type PostItem, type PostReplyItem, type SearchUserHit, type ThreadListItem, type ThreadDetail } from '@freeidx/shared';
 import { AppError, ok } from '../../middleware/envelope';
 import type { D1b, Stmt } from '../../core/db';
 import type { Cache } from '../../core/cache';
@@ -436,6 +436,17 @@ export function threadRoutes(): Hono<ReadEnv> {
       loadViewer(cache, db, c),
     ]);
     const visible = forumListAccessFilter(forumlist, viewer.gid, grouplist);
+    /* 单语言模式：发现页按当前界面语言请求 ?lang=xx，只下发该语言简介（线上实测全量 10 语言
+       39.4KB raw / 15.7KB gzip，单语言仅 ~3KB raw / ~1.5KB gzip）；切语言时按新 lang 再取一次。
+       不带 lang 保留旧的全量 briefI18n 形态（外部调用方/旧缓存兼容）。 */
+    const langParam = (c.req.query('lang') ?? '').trim().toLowerCase();
+    const lang = AVAILABLE_LOCALES.includes(langParam) ? langParam : '';
+    if (lang) {
+      const list = Object.values(visible)
+        .map((f) => ({ fid: f.fid, brief: normNameI18n(f.brief_i18n)[lang] ?? '' }))
+        .filter((x) => x.brief);
+      return ok(c, 'ok', { data: { list } });
+    }
     const list = Object.values(visible)
       .map((f) => ({ fid: f.fid, briefI18n: normNameI18n(f.brief_i18n) }))
       .filter((f) => Object.keys(f.briefI18n).length > 0);

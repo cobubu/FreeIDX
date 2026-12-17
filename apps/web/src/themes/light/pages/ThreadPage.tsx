@@ -14,6 +14,7 @@ import { InsertCode, useInsertCodes } from '../../../components/InsertCode';
 import { Pagination } from '../../../components/Pagination';
 import { PmButton } from '../../../components/PmButton';
 import { PostCard } from '../../../components/PostCard';
+import { PostHtml } from '../../../components/PostHtml';
 import { RelatedThreads } from '../../../components/RelatedThreads';
 import { ThreadSkeleton } from '../../../components/ThreadSkeleton';
 import { ThreadToc } from '../../../components/ThreadToc';
@@ -1055,9 +1056,17 @@ export function ThreadPage() {
                   </div>
                 ) : (
                   <>
-                    <article
+                    <PostHtml
                       id="thread-first-post"
                       className="post-body break-words text-sm leading-[1.7]"
+                      html={renderPayHtml(op.messageFmt, {
+                        contentBuy: th.contentBuy,
+                        type: th.contentBuyType,
+                        purchased: d.purchased,
+                        tid,
+                        sitename: setting?.sitename || 'FreeIDX',
+                        t,
+                      })}
                       onClick={(e) => {
                         // 付费块内交互由事件委托处理（renderPayHtml 产出纯 HTML）：支付按钮开确认弹层、购买记录走 SPA 路由
                         const target = e.target as HTMLElement;
@@ -1072,16 +1081,6 @@ export function ThreadPage() {
                           setPaylistPage(1);
                           setPaylistOpen(true);
                         }
-                      }}
-                      dangerouslySetInnerHTML={{
-                        __html: renderPayHtml(op.messageFmt, {
-                          contentBuy: th.contentBuy,
-                          type: th.contentBuyType,
-                          purchased: d.purchased,
-                          tid,
-                          sitename: setting?.sitename || 'FreeIDX',
-                          t,
-                        }),
                       }}
                     />
                     {/* 标签行（idx_tag：样式取自 light 扩展定义表，可跳标签筛选） */}
@@ -1672,7 +1671,7 @@ export function ThreadPage() {
                       {fmtDate(replyHead.createDate)} · {t('landlord_label')}
                     </span>
                   </div>
-                  <div className="post-body mt-1 break-words text-sm leading-[1.7]" dangerouslySetInnerHTML={{ __html: replyHead.messageFmt }} />
+                  <PostHtml className="post-body mt-1 break-words text-sm leading-[1.7]" html={replyHead.messageFmt} />
                 </div>
               </div>
               {replyItems.length ? (
@@ -1715,7 +1714,7 @@ export function ThreadPage() {
                           </span>
                           <span className="shrink-0">{fmtDate(x.createDate)}</span>
                         </div>
-                        <div className="post-body mt-1 break-words text-sm leading-[1.7]" dangerouslySetInnerHTML={{ __html: x.messageFmt }} />
+                        <PostHtml className="post-body mt-1 break-words text-sm leading-[1.7]" html={x.messageFmt} />
                       </div>
                     </li>
                   ))}

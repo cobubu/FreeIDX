@@ -13,7 +13,7 @@ import Placeholder from '@tiptap/extension-placeholder';
 import { toVideoEmbed } from '@freeidx/shared';
 import { deleteAttachment, uploadAttachment } from '../lib/api';
 import { apiErrorMessage } from '../lib/errors';
-import { fileToWebpThumb } from '../lib/image';
+import { fileToImageDerivatives } from '../lib/image';
 import { useT } from '../lib/i18n';
 import { Turnstile, turnstileDisabled } from './Turnstile';
 import { VideoEmbed } from './VideoEmbed';
@@ -164,22 +164,6 @@ function dropImagesBySrc(editor: Editor, src: string): void {
     .run();
 }
 
-function readDims(file: File): Promise<{ w: number; h: number }> {
-  return new Promise((resolve) => {
-    const url = URL.createObjectURL(file);
-    const img = new Image();
-    img.onload = () => {
-      URL.revokeObjectURL(url);
-      resolve({ w: img.naturalWidth, h: img.naturalHeight });
-    };
-    img.onerror = () => {
-      URL.revokeObjectURL(url);
-      resolve({ w: 0, h: 0 });
-    };
-    img.src = url;
-  });
-}
-
 /* 工具栏按钮：无边框扁平灰字，hover 变蓝，激活态蓝底浅蓝胶囊 */
 const btn =
   'rounded-[4px] px-2 py-1 text-xs text-muted-foreground outline-none transition-colors hover:text-brand disabled:opacity-40 focus-visible:ring-2 focus-visible:ring-ring/30';
@@ -258,8 +242,8 @@ export function Composer(props: ComposerProps) {
           continue;
         }
         try {
-          const [{ w, h }, thumb] = await Promise.all([readDims(file), fileToWebpThumb(file)]);
-          const r = await uploadAttachment(file, { isImage: true, width: w, height: h, thumb });
+          const { w, h, thumb, medium } = await fileToImageDerivatives(file);
+          const r = await uploadAttachment(file, { isImage: true, width: w, height: h, thumb, medium });
           if (ed.isDestroyed) break;
           ed.chain()
             .command(({ tr, state }) => {
@@ -372,9 +356,9 @@ export function Composer(props: ComposerProps) {
     setUploading(true);
     setError('');
     try {
-      /* 尺寸与缩略图并行算：缩略图失败返回 null，上传照常（列表回退原图） */
-      const [{ w, h }, thumb] = await Promise.all([readDims(file), fileToWebpThumb(file)]);
-      const r = await uploadAttachment(file, { isImage: true, width: w, height: h, thumb });
+      /* 一次解码同时生成尺寸与缩略图/中图：派生图失败返回 null，上传照常（回退链兜底） */
+      const { w, h, thumb, medium } = await fileToImageDerivatives(file);
+      const r = await uploadAttachment(file, { isImage: true, width: w, height: h, thumb, medium });
       if (editor.isDestroyed) return;
       editor.chain().focus().setImage({ src: r.url, alt: r.orgfilename }).run();
       const next = [...attachRef.current, { aid: r.aid, name: r.orgfilename, isImage: true, url: r.url }];

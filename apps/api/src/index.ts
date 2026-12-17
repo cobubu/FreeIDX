@@ -45,6 +45,7 @@ import { rankRoutes } from './modules/rank/routes';
 import { vRoutes } from './modules/v/routes';
 import { pluginsRoutes } from './modules/plugins/routes';
 import { themeRoutes } from './modules/theme/routes';
+import { loadInsertCodes } from './modules/plugins/routes';
 import { adminRoutes } from './modules/admin/routes';
 import { adminForumRoutes } from './modules/admin/forums';
 import { adminUserRoutes } from './modules/admin/users';
@@ -108,12 +109,16 @@ const corsMiddleware = cors({
   exposeHeaders: ['X-Db-Queries-Warn', 'X-Edge-Cache', 'MCP-Protocol-Version'],
 });
 /**
- * 只对 /api（含裸 `/api`）生效。用显式判断而不是 `app.use('/api/*')`：
- * Hono 的 cors 用 `headers.append('Vary', 'Origin')`，同一请求命中两条挂载会写成
- * "Origin, Origin"，比不收窄还脏。
+ * 只对 /api（含裸 `/api`）且**携带 Origin 请求头**的请求生效。
+ * 同源 GET/fetch 通常不带 Origin，无需 ACAO/ACAM/ACEH 与 `Vary: Origin`（此前这些头
+ * 每个 API 响应都白发一遍，约 200B/次，还会把 `Vary: Origin` 带进浏览器/中间缓存）；
+ * 跨域请求、预检（OPTIONS + Origin）与同源写请求（浏览器会带 Origin）仍走完整白名单校验。
+ * 用显式判断而不是 `app.use('/api/*')`：Hono 的 cors 用 `headers.append('Vary', 'Origin')`，
+ * 同一请求命中两条挂载会写成 "Origin, Origin"，比不收窄还脏。
  */
 app.use('*', async (c, next) => {
   if (c.req.path !== '/api' && !c.req.path.startsWith('/api/')) return next();
+  if (!c.req.header('origin')) return next();
   return corsMiddleware(c, next);
 });
 // 多域名收敛（canonical host）：页面导航落到非主域名时 301 到后台「站点网址」。
@@ -349,7 +354,7 @@ async function injectShell(
   siteLang: string,
   site: { title: string; description: string; favicon?: string; contentLang?: number } | null = null,
   preloadHtml = '',
-  boot: { nav: NavItem[] | null; light: unknown } = { nav: null, light: null },
+  boot: { nav: NavItem[] | null; light: unknown; insertCodes?: Record<string, string> | null } = { nav: null, light: null },
 ): Promise<Response> {
   try {
     const html = await res.text();
@@ -374,6 +379,9 @@ async function injectShell(
        * 共用同一条壳页缓存副本；bootstrap 到达后前端一律以实时 setting/ext 为准。 */
       `window.__FI_NAV__=${jsonForInlineScript(boot.nav)};` +
       `window.__FI_LIGHT__=${jsonForInlineScript(boot.light)};` +
+      /* 八个注入位原始 HTML（全站同值公开配置）：壳页同步下发，前端不再每页发 /api/insert-codes；
+       * null = 插件停用；键缺省 = 壳未注入（本地 dev / 旧缓存），前端回落接口请求。 */
+      (boot.insertCodes !== undefined ? `window.__FI_INSERTS__=${jsonForInlineScript(boot.insertCodes)};` : '') +
       `var FI_L=${JSON.stringify(AVAILABLE_LOCALES)};` +
       `function fiM(a){for(var i=0;i<a.length;i++){var t=String(a[i]||"").toLowerCase().replace(/_/g,"-");` +
       `if(!t)continue;if(FI_L.indexOf(t)>=0)return t;var b=t.split("-")[0];` +
@@ -491,9 +499,10 @@ app.notFound(async (c) => {
    * 首屏预载：词条包（`main.tsx` 里唯一阻塞 createRoot 的动态 import）+ bootstrap 请求。
    * 清单读不到（本地 dev / 旧产物）时仍会给出 bootstrap 那一条纯静态标签，功能不受影响。
    */
-  const [preloadMap, light] = await Promise.all([
+  const [preloadMap, light, insertCodes] = await Promise.all([
     loadPreloadMap(c.env, c.req.url),
     setting ? loadLightPayload(c.get('cache'), c.get('db')).catch(() => null) : Promise.resolve(null),
+    setting ? loadInsertCodes(c.get('cache'), c.get('db')).catch(() => undefined) : Promise.resolve(undefined),
   ]);
   const preloadHtml = shellPreloadTags(preloadMap, siteLang);
   return injectShell(
@@ -511,7 +520,7 @@ app.notFound(async (c) => {
         }
       : null,
     preloadHtml,
-    { nav: setting?.nav ?? null, light },
+    { nav: setting?.nav ?? null, light, insertCodes },
   );
 });
 

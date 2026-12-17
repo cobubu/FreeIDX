@@ -166,10 +166,12 @@ export function bootstrap(): Promise<BootstrapPayload> {
 
 /**
  * 版块简介多语言（0028）：bootstrap 不再下发（占整包 gzip 的 66%），只由发现页「全部版块」按需拉。
- * 服务端按访问者可见版块过滤，并走边缘缓存（300s）。
+ * 传当前界面语言走单语言精简响应（全量 10 语言约 15.7KB gzip，单语言约 1.5KB gzip）；
+ * 服务端按访问者可见版块过滤，并走边缘缓存（300s，query 参与缓存键）。
  */
-export function getForumBriefs(): Promise<ForumBriefsPayload> {
-  return apiGet<ForumBriefsPayload>('/api/forums/briefs');
+export function getForumBriefs(lang?: string): Promise<ForumBriefsPayload> {
+  const q = lang ? `?lang=${encodeURIComponent(lang)}` : '';
+  return apiGet<ForumBriefsPayload>(`/api/forums/briefs${q}`);
 }
 
 /** 表单写请求：不设 Content-Type（浏览器带 multipart boundary），保留 CSRF + credentials，解信封同 apiSend */
@@ -277,7 +279,13 @@ export function modThreads(req: ModThreadsReq): Promise<{ count: number; results
 /** 附件上传走 multipart：File → FormData，返回 aid + 预览 URL（图片插入正文用 /api/attachments/:aid/preview） */
 export function uploadAttachment(
   file: File,
-  opts?: { isImage?: boolean; width?: number; height?: number; thumb?: Blob | null },
+  opts?: {
+    isImage?: boolean;
+    width?: number;
+    height?: number;
+    thumb?: Blob | null;
+    medium?: Blob | null;
+  },
 ): Promise<UploadResult> {
   const form = new FormData();
   form.append('file', file);
@@ -285,9 +293,11 @@ export function uploadAttachment(
   form.append('is_image', opts?.isImage ? '1' : '0');
   if (opts?.width) form.append('width', String(opts.width));
   if (opts?.height) form.append('height', String(opts.height));
-  /* 列表缩略图（可选，见 lib/image 的 fileToWebpThumb）：服务端校验 WebP 魔数后另存一个对象；
+  /* 列表缩略图（可选，见 lib/image 的 fileToImageDerivatives）：服务端校验 WebP 魔数后另存一个对象；
      不带也完全正常——列表会回退原图（存量附件同理）。 */
   if (opts?.thumb) form.append('thumb', opts.thumb, 'thumb.webp');
+  /* 正文中图（可选，960px WebP）：`?t=2` 优先取它，没有则回退缩略图/原图。 */
+  if (opts?.medium) form.append('medium', opts.medium, 'medium.webp');
   return apiSendForm<UploadResult>('POST', '/api/attachments', form);
 }
 
@@ -871,11 +881,12 @@ export function fmtDay(ts: number): string {
 }
 
 /**
- * 列表缩略图地址：只对本站附件预览加 `?t=1`——服务端优先返回 400px WebP，缺失自动回退原图，
- * 因此对存量附件（没有缩略图）也安全。外链图片与其它来源原样返回，不给第三方 URL 加查询串。
+ * 列表缩略图地址：只对本站附件预览加 `?t=1&nb=1`——服务端优先返回 400px WebP；
+ * 缺失缩略图（存量外链转存图）返回 404，由 <img onError> 换成占位图，绝不再把 500KB 原图塞进
+ * 100px 格子。外链图片与其它来源原样返回，不给第三方 URL 加查询串。
  */
 export function threadThumbSrc(src: string): string {
-  return /^\/api\/attachments\/\d+\/preview$/.test(src) ? `${src}?t=1` : src;
+  return /^\/api\/attachments\/\d+\/preview$/.test(src) ? `${src}?t=1&nb=1` : src;
 }
 
 /** 头像直链：avatar/{uid 补 9 位取前 3 段}/{uid}.png?v={avatar}；v=0 表示未设头像 */

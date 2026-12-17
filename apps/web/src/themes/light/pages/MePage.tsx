@@ -33,6 +33,7 @@ import { posInt } from '../../../lib/params';
 import { fileToPngDataUrlResize } from '../../../lib/image';
 import { md5Hex } from '@freeidx/shared';
 import { Avatar } from '../../../components/Avatar';
+import { PostHtml } from '../../../components/PostHtml';
 import { Icon } from '../../../components/icons';
 import { FollowUserList } from '../../../components/FollowUserList';
 import { Pagination } from '../../../components/Pagination';
@@ -655,7 +656,7 @@ function FollowStreamRow({ it }: { it: FollowStreamItem }) {
                 {it.subject}
               </Link>
             ) : (
-              <div className="post-body break-words" dangerouslySetInnerHTML={{ __html: it.messageFmt ?? '' }} />
+              <PostHtml className="post-body break-words" html={it.messageFmt ?? ''} />
             )}
           </div>
         </div>

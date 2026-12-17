@@ -191,8 +191,13 @@ export async function loadSetting(cache: Cache, db: D1b): Promise<SiteSetting> {
       .bind('setting')
       .first<{ v: string }>();
     const raw = JSON.parse(row?.v ?? '{}') as Record<string, unknown>;
-    return {
-      ...raw,
+    /**
+     * 输出只保留归一化后的 camelCase 字段：此前 `{...raw}` 会把 kv 里的 snake_case 原始键整份
+     * 再带一遍（线上实测 setting 同时存在 user_create_on/userCreateOn、brief_i18n/briefI18n、
+     * kw_i18n/kwI18n、desc_i18n/descI18n 等 15 组重复键，原始 JSON 多背 5KB+），
+     * bootstrap 首屏每个访客都要下载与解析。后端仍需要少数字段原样保留（favicon_url/logo_url）。
+     */
+    const out: SiteSetting = {
       sitename: String(raw.sitename ?? ''),
       brief: String(raw.brief ?? ''),
       /* runlevel 缺省=正常(5)，raw ?? NORMAL 口径（0 是显式关闭档，不是缺省） */
@@ -234,7 +239,13 @@ export async function loadSetting(cache: Cache, db: D1b): Promise<SiteSetting> {
        * 缺省 1（开启、默认全部语言）：首页首屏即显示语言筛选条且不按语言过滤，
        * 与「首页默认显示全部语言的帖子」的产品口径一致；显式 0 才关闭。 */
       contentLang: Number(raw.content_lang ?? 1) || 0,
-    } as SiteSetting;
+    };
+    if (raw.favicon_url) out.favicon_url = String(raw.favicon_url);
+    if (raw.logo_url) out.logo_url = String(raw.logo_url);
+    /* 历史扩展字段（仓库内未见后台写入入口，但保留读取兼容，避免存量值静默失效） */
+    if (raw.attachFreeForMod !== undefined) out.attachFreeForMod = raw.attachFreeForMod;
+    if (raw.attachFreeForVip !== undefined) out.attachFreeForVip = raw.attachFreeForVip;
+    return out;
   });
 }
 

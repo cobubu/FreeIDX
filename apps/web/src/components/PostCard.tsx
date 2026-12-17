@@ -10,6 +10,7 @@ import { Icon } from './icons';
 import { VBadge } from './VBadge';
 import type { ComposerChange } from './Composer';
 import { LazyComposer } from './ComposerAsync';
+import { PostHtml } from './PostHtml';
 
 /** 楼层操作图标（右侧灰图标，hover 变蓝） */
 const action =
@@ -244,7 +245,7 @@ export function PostCard(props: {
             {err && <p className="mt-2 text-xs text-destructive">{err}</p>}
           </div>
         ) : (
-          <div className="post-body mt-1 break-words text-sm leading-[1.7]" dangerouslySetInnerHTML={{ __html: p.messageFmt }} />
+          <PostHtml className="post-body mt-1 break-words text-sm leading-[1.7]" html={p.messageFmt} />
         )}
 
         {fileAttaches.length > 0 && (

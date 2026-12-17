@@ -1,0 +1,53 @@
+name: Backfill Attachment Derivatives
+
+# 一次性/按需回填旧附件的派生图（attach/thumb 400px + attach/medium 960px WebP）。
+# 仅手动触发；使用与部署相同的 Cloudflare Secrets（需要 D1 读 + R2 读写权限）。
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 只列出缺失项，不写入 R2
+        type: boolean
+        default: true
+      only:
+        description: 只处理指定 aid（逗号分隔，例如 31,34,35；留空=全部）
+        type: string
+        default: ''
+      limit:
+        description: 本次最多处理条数（留空=不限）
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: backfill-attachment-derivatives
+  cancel-in-progress: false
+
+jobs:
+  backfill:
+    runs-on: ubuntu-latest
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: 回填缺失的缩略图/中图
+        env:
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
+          INPUT_ONLY: ${{ inputs.only }}
+          INPUT_LIMIT: ${{ inputs.limit }}
+        run: |
+          set -euo pipefail
+          ARGS=()
+          if [ "$INPUT_DRY_RUN" = "true" ]; then ARGS+=(--dry-run); fi
+          if [ -n "$INPUT_ONLY" ]; then ARGS+=("--only=$INPUT_ONLY"); fi
+          if [ -n "$INPUT_LIMIT" ]; then ARGS+=("--limit=$INPUT_LIMIT"); fi
+          node scripts/backfill-attach-derivatives.mjs "${ARGS[@]}"

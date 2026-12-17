@@ -22,12 +22,14 @@ import { decodeBase64, intParam, type ReadEnv } from '../shared';
 import { t0, type ApiT } from '../../core/i18n';
 import {
   ATTACH_MAX_BYTES,
+  ATTACH_MEDIUM_MAX_BYTES,
   ATTACH_THUMB_MAX_BYTES,
   attachKey,
   attachObjectKeys,
   fileExt,
   filesBucket,
   isWebp,
+  mediumKey,
   mimeFor,
   storageExt,
   thumbKey,
@@ -88,6 +90,8 @@ async function createAttachment(c: Ctx): Promise<Response> {
   let bytes: Uint8Array | null = null;
   /** 列表缩略图（可选，客户端 canvas 生成）：缺失/非法一律忽略，绝不阻断上传 */
   let thumbBytes: Uint8Array | null = null;
+  /** 正文中图（可选，客户端 canvas 生成）：同上，缺失时正文回退缩略图或原图 */
+  let mediumBytes: Uint8Array | null = null;
   let isimage = 0;
   let width = 0;
   let height = 0;
@@ -104,6 +108,10 @@ async function createAttachment(c: Ctx): Promise<Response> {
     const thumb = fd.get('thumb') as unknown as { arrayBuffer?: () => Promise<ArrayBuffer> } | null;
     if (thumb && typeof thumb.arrayBuffer === 'function') {
       thumbBytes = new Uint8Array(await thumb.arrayBuffer());
+    }
+    const medium = fd.get('medium') as unknown as { arrayBuffer?: () => Promise<ArrayBuffer> } | null;
+    if (medium && typeof medium.arrayBuffer === 'function') {
+      mediumBytes = new Uint8Array(await medium.arrayBuffer());
     }
     isimage = Number(fd.get('is_image') ?? 0);
     width = Number(fd.get('width') ?? 0);
@@ -167,6 +175,13 @@ async function createAttachment(c: Ctx): Promise<Response> {
       await filesBucket(c.env).put(thumbKey(aid), thumbBytes, { httpMetadata: { contentType: 'image/webp' } });
     } catch {
       /* 忽略：无缩略图时前置回退原图 */
+    }
+  }
+  if (mediumBytes && isimage > 0 && mediumBytes.length <= ATTACH_MEDIUM_MAX_BYTES && isWebp(mediumBytes)) {
+    try {
+      await filesBucket(c.env).put(mediumKey(aid), mediumBytes, { httpMetadata: { contentType: 'image/webp' } });
+    } catch {
+      /* 忽略：无中图时正文回退缩略图/原图 */
     }
   }
 
@@ -357,12 +372,46 @@ async function previewAttachment(c: Ctx): Promise<Response> {
        - 游客视角不可读/不可下：组内可见的私密版块图片同样不能落 CDN / 边缘。 */
     gated = price > 0 || Number(th.content_buy ?? 0) > 0 || Number(th.ok) !== 1 || !guestReadable;
   }
-  /* `?t=1` = 列表缩略图：命中返回 400px WebP，缺失自动回退原图（存量附件零影响）。
-     权限判定在上方已全部走完——读哪个对象都不改变可见性，故复用同一套闸门。 */
-  const thumb = c.req.query('t') === '1' ? await bucketPayload(c, thumbKey(aid)) : null;
-  const payload = thumb ?? (await bucketPayload(c, a.filename));
+  /**
+   * 派生图分级（权限判定在上方已全部走完——读哪个对象都不改变可见性，故复用同一套闸门）：
+   *  - `?t=1`：列表缩略图（400px WebP），缺失默认回退原图；`&nb=1` 时缺失直接 404
+   *    （列表卡片用它触发 onError 占位图，避免把 500KB 原图塞进 100px 格子）；
+   *  - `?t=2`：正文图（优先 960px 中图 → 回退缩略图 → 回退原图；存量只有缩略图的帖子
+   *    自动用 400px WebP，历史无缩略图的老附件保持原图，行为只增不减）；
+   *  - 不带 `t`：原图（点击查看大图/下载派生源）。
+   */
+  const tier = c.req.query('t');
+  const noFallback = c.req.query('nb') === '1';
+  let payload: { body: BodyInit; size?: number } | null = null;
+  let variant: 'orig' | 'thumb' | 'medium' = 'orig';
+  if (tier === '2') {
+    const med = await bucketPayload(c, mediumKey(aid));
+    if (med) {
+      payload = med;
+      variant = 'medium';
+    } else {
+      const t1 = await bucketPayload(c, thumbKey(aid));
+      if (t1) {
+        payload = t1;
+        variant = 'thumb';
+      }
+    }
+  } else if (tier === '1') {
+    const t1 = await bucketPayload(c, thumbKey(aid));
+    if (t1) {
+      payload = t1;
+      variant = 'thumb';
+    } else if (noFallback) {
+      return new Response('Not Found', {
+        status: 404,
+        headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' },
+      });
+    }
+  }
+  if (!payload) payload = await bucketPayload(c, a.filename);
   if (!payload) throw new AppError(Code.NOT_FOUND, t('attach.fileNotFound'));
-  const ct = thumb
+  const derived = variant !== 'orig';
+  const ct = derived
     ? 'image/webp'
     : Number(a.isimage) > 0
       ? mimeFor(fileExt(a.filename))
@@ -371,10 +420,11 @@ async function previewAttachment(c: Ctx): Promise<Response> {
     headers: {
       'content-type': ct,
       ...(payload.size !== undefined ? { 'content-length': String(payload.size) } : {}),
-      // 缩略图是转码后的 WebP，沿用原文件名会让「另存为」得到名不副实的扩展名
-      'content-disposition': disposition('inline', thumb ? `aid-${aid}.webp` : a.orgfilename || `aid-${aid}`),
-      // 受限期件的响应不得进公共缓存（否则未购者可经边缘/浏览器缓存取到）
-      'cache-control': Number(a.status) === 1 && !gated ? 'public, max-age=86400' : 'private, no-store',
+      // 派生图是转码后的 WebP，沿用原文件名会让「另存为」得到名不副实的扩展名
+      'content-disposition': disposition('inline', derived ? `aid-${aid}.webp` : a.orgfilename || `aid-${aid}`),
+      // 受限期件的响应不得进公共缓存（否则未购者可经边缘/浏览器缓存取到）；
+      // 公开附件按 aid 不可变（无覆盖写入口），长缓存 + immutable 避免回访反复重取
+      'cache-control': Number(a.status) === 1 && !gated ? 'public, max-age=31536000, immutable' : 'private, no-store',
     },
   });
 }
@@ -499,9 +549,11 @@ async function filesProxy(c: Ctx): Promise<Response> {
   const obj = await filesBucket(c.env).get(rel);
   if (!obj || obj.body == null) return c.text('Not Found', 404, { 'content-type': 'text/plain; charset=utf-8' });
   const ct = obj.httpMetadata?.contentType ?? mimeFor(fileExt(rel));
-  // 头像长缓存；其余二进制短缓存（同名不可变由 R2 key 随机段保证；
-  // forum/ 图标 key 固定会被覆盖重传，immutable 仅对带 ?v= 版本号的 icon_url 安全，直链统一按日失效）
-  const immutable = /^avatar\//.test(rel) && (ct.startsWith('image/') || ct === 'application/octet-stream');
+  // 头像长缓存；其二进制短缓存（同名不可变由 R2 key 随机段保证；
+  // forum/site 图标 key 固定会被覆盖重传，只有带 ?v= 版本号的 icon_url / favicon_url 才可 immutable）
+  const isImg = ct.startsWith('image/') || ct === 'application/octet-stream';
+  const versioned = new URL(c.req.url).searchParams.has('v');
+  const immutable = isImg && (/^avatar\//.test(rel) || (versioned && /^(?:forum|site)\//.test(rel)));
   return new Response(obj.body as BodyInit, {
     headers: {
       'content-type': ct,
