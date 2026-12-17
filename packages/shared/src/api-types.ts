@@ -278,6 +278,8 @@ export interface ThreadDetail {
   next?: { tid: number; subject: string } | null;
   /** 匿名主题（0035）：作者卡资料（按匿名展示名聚合，仅 anonymous 主题下发；非匿名主题无此字段） */
   anonAuthor?: AnonAuthor;
+  /** 非匿名主题的作者卡资料（与 anonAuthor 同构，随详情一次下发，前端无需再请求 /api/users/:uid） */
+  author?: AnonAuthor;
 }
 
 /** 收藏者：GET /api/threads/:tid/favoriters */

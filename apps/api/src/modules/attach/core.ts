@@ -132,7 +132,13 @@ export interface FilesListPage {
 /** R2 桶访问的最小面（真实 R2Bucket 结构兼容；测试替身同形） */
 interface FilesBucket {
   put: (key: string, value: ArrayBufferView | string, options?: { httpMetadata?: { contentType?: string } }) => Promise<unknown>;
-  get: (key: string) => Promise<{ body: ReadableStream | Uint8Array | null; httpMetadata?: { contentType?: string } } | null>;
+  get: (
+    key: string,
+  ) => Promise<{
+    body: ReadableStream | Uint8Array | null;
+    size?: number;
+    httpMetadata?: { contentType?: string };
+  } | null>;
   /** 单个 key 或批量（R2 单次最多 1000 个 key，见 Workers API reference） */
   delete: (key: string | string[]) => Promise<unknown>;
   /**

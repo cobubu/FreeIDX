@@ -387,17 +387,26 @@ describe('GET /files/* 公共直链边缘缓存（Cache API 写穿，§7 读取�
     expect(fc.entries.size).toBe(2);
   });
 
-  it('带登录轨 Cookie（sid=）的请求绕开边缘缓存：每次直读 R2、不写公共条目', async () => {
+  it('登录态访客同样命中/回填公共直链缓存：R2 只读一次（公共前缀与 Cookie 无关）', async () => {
     const fc = installCaches();
     const r = makeEnv(baseRules());
+    let r2Gets = 0;
+    const origGet = r.r2.get.bind(r.r2);
+    r.r2.get = async (key: string) => {
+      r2Gets++;
+      return origGet(key);
+    };
     await r.r2.put('avatar/000/1.png', 'PNG', { httpMetadata: { contentType: 'image/png' } });
     const url = '/files/avatar/000/1.png?v=1700000001';
     const h = { cookie: 'sid=sessA; csrf=t' };
-    await getFile(url, r.env, h);
+    const res1 = await getFile(url, r.env, h);
+    expect(res1.status).toBe(200);
+    expect(res1.headers.get('x-edge-cache')).toBe('MISS');
     const res2 = await getFile(url, r.env, h);
-    expect(res2.headers.get('x-edge-cache')).toBeNull();
+    expect(res2.headers.get('x-edge-cache')).toBe('HIT');
     expect(res2.status).toBe(200);
-    expect(fc.entries.size).toBe(0);
+    expect(r2Gets).toBe(1);
+    expect(fc.entries.size).toBe(1);
   });
 
   it('白名单外前缀不缓存：attach/ 直链保持 404 且零条目（付费附件不可被公共缓存放大）', async () => {

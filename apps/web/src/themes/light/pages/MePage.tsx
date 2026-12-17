@@ -127,11 +127,16 @@ export function MePage() {
   const profile = useQuery({
     queryKey: ['user', me?.uid ?? 0],
     queryFn: () => apiGet<UserProfile>(`/api/users/${me!.uid}`),
-    enabled: Boolean(me),
+    // 资料只在「我的主页 · 基本资料」tab 使用：其他分区/改密/头像/背景页不再白打一次 /api/users/:uid
+    enabled: Boolean(me) && section === 'profile' && tab === 'info',
   });
   const threads = useCursorThreads(`/api/users/${me?.uid ?? 0}/threads`, section === 'threads' && Boolean(me));
-  /** 私域资料（GET /api/me）：bootstrap 的 me 只带公开列，邮箱须走本接口 */
-  const priv = useQuery({ queryKey: ['me'], queryFn: () => apiGet<{ email?: string }>('/api/me'), enabled: Boolean(me) });
+  /** 私域资料（GET /api/me）：bootstrap 的 me 只带公开列，邮箱须走本接口；仅「基本资料」tab 展示 */
+  const priv = useQuery({
+    queryKey: ['me'],
+    queryFn: () => apiGet<{ email?: string }>('/api/me'),
+    enabled: Boolean(me) && section === 'profile' && tab === 'info',
+  });
   /* A5 我的收藏：游标翻页（bbs_favorite.rowid 倒序） */
   const favorites = useInfiniteQuery({
     queryKey: ['my-favorites'],

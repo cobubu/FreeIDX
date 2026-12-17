@@ -5,7 +5,7 @@
 import { Hono } from 'hono';
 import { effectiveBanScope, normForumNameI18n } from '@freeidx/shared';
 import { USER_PUBLIC_COLS } from '../../core/db/columns';
-import type { D1b } from '../../core/db';
+import type { D1b, Stmt } from '../../core/db';
 import type { GroupForAccess } from '../../core/access';
 import { forumListAccessFilter } from '../../core/access';
 import { hasSeeCheck } from '../../core/check';
@@ -103,10 +103,13 @@ export function bootstrapRoutes(): Hono<ReadEnv> {
       // 站点运行数据：全站贴子总数 + 用户数（bbs_forum 无 posts 反规范化列 → COUNT(bbs_post)），
       // 'runtime_card' 走默认键策略 L0+L2 / 60s 读穿，预算友好
       remember(cache, 'runtime_card', async () => {
-        const [posts, users] = await Promise.all([
-          db.prepare<{ c: number }>('SELECT COUNT(*) AS c FROM bbs_post').first<{ c: number }>(),
-          db.prepare<{ c: number }>('SELECT COUNT(*) AS c FROM bbs_user').first<{ c: number }>(),
+        // 两条 COUNT 互不依赖：合进单次 D1 batch（1 子请求 / 1 轮往返，原为 2 个并行子请求）
+        const rs = await db.batch([
+          db.prepare('SELECT COUNT(*) AS c FROM bbs_post') as unknown as Stmt,
+          db.prepare('SELECT COUNT(*) AS c FROM bbs_user') as unknown as Stmt,
         ]);
+        const posts = (rs[0]?.results?.[0] ?? null) as { c: number } | null;
+        const users = (rs[1]?.results?.[0] ?? null) as { c: number } | null;
         return { posts: Number(posts?.c ?? 0), users: Number(users?.c ?? 0) };
       }),
       getExtensions(cache, db, c.env),
@@ -218,24 +221,27 @@ interface BootstrapMe {
  * 语义不变（仍按 uid 实时 COUNT，未读数是实时口径）。
  */
 async function loadMe(db: D1b, uid: number, grouplist: Record<number, GroupForAccess>): Promise<BootstrapMe | null> {
-  const [u, counts] = await Promise.all([
+  // 用户行 + 4 项社交计数互不依赖：合并进单次 D1 batch（1 子请求 / 1 轮往返）
+  const res = await db.batch([
     db
-      .prepare<Record<string, number | string>>(
+      .prepare(
         `SELECT ${USER_PUBLIC_COLS}, golds, rmbs, ban_scope, ban_until, ban_reason FROM bbs_user WHERE uid = ?`,
       )
-      .bind(uid)
-      .first<Record<string, number | string>>(),
+      .bind(uid) as unknown as Stmt,
     db
-      .prepare<{ followers: number; following: number; favorites: number; unread: number }>(
+      .prepare(
         `SELECT
            (SELECT COUNT(*) FROM bbs_follow WHERE followee_uid = ?) AS followers,
            (SELECT COUNT(*) FROM bbs_follow WHERE follower_uid = ?) AS following,
            (SELECT COUNT(*) FROM bbs_favorite WHERE uid = ?) AS favorites,
            (SELECT COUNT(*) FROM bbs_notice WHERE recvuid = ? AND isread = 0) AS unread`,
       )
-      .bind(uid, uid, uid, uid)
-      .first<{ followers: number; following: number; favorites: number; unread: number }>(),
+      .bind(uid, uid, uid, uid) as unknown as Stmt,
   ]);
+  const u = (res[0]?.results?.[0] ?? null) as Record<string, number | string> | null;
+  const counts = (res[1]?.results?.[0] ?? null) as
+    | { followers: number; following: number; favorites: number; unread: number }
+    | null;
   if (!u) return null;
   const avatarAuto = avatarAutoOf(Number(u.avatar), u.avatar_auto);
   return {

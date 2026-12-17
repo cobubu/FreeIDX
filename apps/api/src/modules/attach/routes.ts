@@ -220,12 +220,25 @@ async function deleteAttachment(c: Ctx): Promise<Response> {
   return ok(c, t('common.deleted'), { data: { aid } });
 }
 
-/** 桶对象 → Response 字节 */
-async function bucketBytes(c: Ctx, key: string): Promise<Uint8Array | null> {
+/**
+ * 桶对象 → 可直出 Response 的流式载荷（不把整个附件读入 Worker 内存）。
+ * 原实现把 20MB 上限的附件整块 `arrayBuffer()` 进内存再交给 Response：
+ * 多图/大附件并发时内存与耗时都被放大，且 TTFB 要等整块读完。R2 的 body 本身是流，
+ * 直接交给 Response 流式下发；`size` 存在时用于 content-length（缺失也不影响协议）。
+ */
+async function bucketPayload(
+  c: Ctx,
+  key: string,
+): Promise<{ body: BodyInit; size?: number } | null> {
   const obj = await filesBucket(c.env).get(key);
   if (!obj || obj.body == null) return null;
-  if (obj.body instanceof Uint8Array) return obj.body;
-  return new Uint8Array(await new Response(obj.body as BodyInit).arrayBuffer());
+  const size =
+    typeof obj.size === 'number'
+      ? obj.size
+      : obj.body instanceof Uint8Array
+        ? obj.body.byteLength
+        : undefined;
+  return { body: obj.body as BodyInit, ...(size !== undefined ? { size } : {}) };
 }
 
 /** 附件所属主题的最小上下文（付费主题未购拦截用） */
@@ -346,17 +359,18 @@ async function previewAttachment(c: Ctx): Promise<Response> {
   }
   /* `?t=1` = 列表缩略图：命中返回 400px WebP，缺失自动回退原图（存量附件零影响）。
      权限判定在上方已全部走完——读哪个对象都不改变可见性，故复用同一套闸门。 */
-  const thumb = c.req.query('t') === '1' ? await bucketBytes(c, thumbKey(aid)) : null;
-  const data = thumb ?? (await bucketBytes(c, a.filename));
-  if (!data) throw new AppError(Code.NOT_FOUND, t('attach.fileNotFound'));
+  const thumb = c.req.query('t') === '1' ? await bucketPayload(c, thumbKey(aid)) : null;
+  const payload = thumb ?? (await bucketPayload(c, a.filename));
+  if (!payload) throw new AppError(Code.NOT_FOUND, t('attach.fileNotFound'));
   const ct = thumb
     ? 'image/webp'
     : Number(a.isimage) > 0
       ? mimeFor(fileExt(a.filename))
       : 'application/octet-stream';
-  return new Response(data, {
+  return new Response(payload.body, {
     headers: {
       'content-type': ct,
+      ...(payload.size !== undefined ? { 'content-length': String(payload.size) } : {}),
       // 缩略图是转码后的 WebP，沿用原文件名会让「另存为」得到名不副实的扩展名
       'content-disposition': disposition('inline', thumb ? `aid-${aid}.webp` : a.orgfilename || `aid-${aid}`),
       // 受限期件的响应不得进公共缓存（否则未购者可经边缘/浏览器缓存取到）
@@ -380,8 +394,8 @@ async function downloadAttachment(c: Ctx): Promise<Response> {
   const { v, grouplist, exempt } = await attachVisibilityGate(core, c, a, th, t);
 
   // 先取 R2 对象再扣费：对象缺失/读取失败时不得已经扣了积分（否则重试还会再扣一次）。
-  const data = await bucketBytes(c, a.filename);
-  if (!data) throw new AppError(Code.NOT_FOUND, t('attach.fileNotFound'));
+  const payload = await bucketPayload(c, a.filename);
+  if (!payload) throw new AppError(Code.NOT_FOUND, t('attach.fileNotFound'));
 
   // 付费墙（T5-2，§15.1）：attach.credits>0 需先扣积分入账；上传者/管理员/（可配）版主/VIP 免扣，已购用户放行。
   // downloads 计数与放行严格一致：扣减失败（积分不足）→ 拒服、计数不增。
@@ -461,11 +475,11 @@ async function downloadAttachment(c: Ctx): Promise<Response> {
   if (ex?.waitUntil) ex.waitUntil(p);
   else await p;
 
-  return new Response(data, {
+  return new Response(payload.body, {
     headers: {
       'content-type': 'application/octet-stream',
       'content-disposition': disposition('attachment', a.orgfilename || `aid-${aid}`),
-      'content-length': String(data.length),
+      ...(payload.size !== undefined ? { 'content-length': String(payload.size) } : {}),
       // 每次下载都要扣分/计数，不能允许浏览器或边缘缓存 24h 复用（否则重复下载不扣分）
       'cache-control': 'private, no-store',
     },
@@ -491,6 +505,7 @@ async function filesProxy(c: Ctx): Promise<Response> {
   return new Response(obj.body as BodyInit, {
     headers: {
       'content-type': ct,
+      ...(typeof obj.size === 'number' ? { 'content-length': String(obj.size) } : {}),
       'cache-control': immutable ? 'public, max-age=31536000, immutable' : 'public, max-age=86400',
     },
   });

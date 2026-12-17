@@ -18,7 +18,7 @@ import { AppError } from '../middleware/envelope';
 import { banMessage } from './ban';
 import { t0, type ApiT } from './i18n';
 import type { D1b } from './db';
-import { FORUM_COLS, USER_SESSION_COLS } from './db/columns';
+import { FORUM_COLS } from './db/columns';
 import type { Cache } from './cache';
 import { remember } from './cache';
 import type { AccessCtx, AccessRow, ForumForAccess, GroupForAccess } from './access';
@@ -266,6 +266,15 @@ interface ViewerRow {
   ban_reason: string;
 }
 
+/**
+ * viewer 装载投影：只取会话/封禁闸门实际消费的列。
+ * 不复用 USER_SESSION_COLS（那是登录验密投影，含 password/salt/email）：viewer 行会整份
+ * JSON 写入 bbs_cache（L2），把口令哈希与邮箱带进去既放大写体积，也让凭据散落到缓存表。
+ */
+const VIEWER_COLS = 'uid,gid,username,ok,ban_scope,ban_until,ban_reason,token_version';
+/** 请求级 loadViewer 去重键（与真实缓存键区分，首字符 NUL 不会被任何 remember 键使用） */
+const VIEWER_MEMO_KEY = '\u0000viewer';
+
 const GUEST: Viewer = {
   uid: 0,
   gid: 0,
@@ -338,6 +347,19 @@ function assertNotReadBanned(viewer: Viewer, c: ViewerCtx): void {
  *  last_date 刷新节流 60s 走 waitUntil（在线口径 ±60s，D1 写额度护栏）。
  */
 export async function loadViewer(cache: Cache, db: D1b, c: ViewerCtx): Promise<Viewer> {
+  /**
+   * 请求级单飞：banGuard（非 GET）与写路径 handler 都会调 loadViewer。
+   * 此前无记忆，同一请求会对 bbs_session 查两次、JWT 验签两次，sid 缺失时 JWT 重建
+   * 还会各建一行 session 并各下发一次 Set-Cookie（重复写入 D1）。
+   * Cache 实例随请求创建，loaded 表天然只作用于本请求；存 Promise 以合并并发调用。
+   */
+  if (cache.hasLoaded(VIEWER_MEMO_KEY)) return cache.getLoaded<Promise<Viewer>>(VIEWER_MEMO_KEY);
+  const p = loadViewerUncached(cache, db, c);
+  cache.putLoaded(VIEWER_MEMO_KEY, p);
+  return p;
+}
+
+async function loadViewerUncached(cache: Cache, db: D1b, c: ViewerCtx): Promise<Viewer> {
   const sid = cookieOf(c, 'sid');
   let uid = 0;
   /** JWT 轨有效载荷的 tv（session 轨为 null，不参与比对） */
@@ -384,9 +406,7 @@ export async function loadViewer(cache: Cache, db: D1b, c: ViewerCtx): Promise<V
   const loadRow = () =>
     remember(cache, cacheKey, async () => {
       const u = await db
-        .prepare<ViewerRow>(
-          `SELECT ${USER_SESSION_COLS}, token_version FROM bbs_user WHERE uid = ?`,
-        )
+        .prepare<ViewerRow>(`SELECT ${VIEWER_COLS} FROM bbs_user WHERE uid = ?`)
         .bind(uid)
         .first<ViewerRow>();
       return u

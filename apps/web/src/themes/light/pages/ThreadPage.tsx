@@ -22,12 +22,10 @@ import { NotFoundPage } from './NotFoundPage';
 import { Turnstile, turnstileDisabled } from '../../../components/Turnstile';
 import { Alert, Breadcrumb, Button, Card, Modal, TagBadge, cx, inputCls } from '../../../components/ui';
 import { useReadUnread } from '../../../hooks/useReadUnread';
-import { LG_UP, useMediaQuery } from '../../../hooks/useMediaQuery';
 import { useAuth } from '../../../store/auth';
 import { useAuthModal } from '../../../store/authModal';
 import { useT, useGroupName, useForumName, useLocalizedSetting } from '../../../lib/i18n';
 import { useLight } from '../../../store/theme';
-import type { UserProfile } from './UserPage';
 
 type TranslateFn = (key: FrontKey, params?: Record<string, string | number>) => string;
 
@@ -446,28 +444,14 @@ export function ThreadPage() {
     enabled: light.hotLikePost && page === 1 && Boolean(d),
     staleTime: 30_000,
   });
-  const opUid = th?.uid ?? 0;
   /**
-   * 作者卡是右栏 `hidden ... lg:block`（≥992px 才渲染）的粘性卡片，窄屏下**一个字段都用不到**。
-   * 移动端是论坛主要流量，此前每个帖子页都白打一次 /api/users/:uid（1 个 RTT + 一次 D1 读，
-   * 含 session/follow 计数 4 个查询）。这里按视口能力关掉，桌面端行为完全不变；
-   * 窗口拉宽时 matchMedia 会变更 → 查询自动补发。
+   * 作者卡资料随详情一次下发（非匿名主题 `detail.author` / 匿名主题 `detail.anonAuthor`，两者同构且互斥），
+   * 不再为右栏作者卡单独请求 /api/users/:uid —— 原先每打开一帖就多 1 次 Worker 请求 + 5 条 D1 语句，
+   * 且移动端/未知身份时还要按视口或本地缓存兜底。展示名/头像仍沿用 thread 上的公开身份字段。
+   * 卡片 uid：匿名主题有同名注册用户时用其 uid（可跳主页/发私信），否则 0（不渲染跳转链接）。
    */
-  const isWide = useMediaQuery(LG_UP);
-  const author = useQuery({
-    queryKey: ['user', opUid],
-    queryFn: () => apiGet<UserProfile>(`/api/users/${opUid}`),
-    // 匿名主题（0035）：uid 已脱敏为 0，不请求用户资料（否则既 404 又暴露"有作者可查"）；
-    // 作者卡资料由详情响应的 anonAuthor（按匿名展示名聚合）提供，前端渲染同一张用户卡
-    enabled: Boolean(th) && isWide && !th?.anonymous,
-  });
-  const au = author.data;
-  /* 匿名主题（0035）：作者卡与正常用户同构 —— 展示名/头像沿用匿名身份（thread.username / avatar_auto），
-     资料与统计取 detail.anonAuthor（服务端按匿名展示名聚合：同名匿名帖累加，同用户名的注册用户一并归并，
-     所以同用户名时帖子数/主题数随之增加）。非匿名主题仍走 /api/users/:uid。
-     卡片 uid：有同名注册用户时用其 uid（可跳主页/发私信），否则 0（不渲染跳转链接）。 */
   const anonAuthor = d?.anonAuthor;
-  const cardAuthor = th?.anonymous ? anonAuthor : au;
+  const cardAuthor = th?.anonymous ? anonAuthor : d?.author;
   const cardUid = th?.anonymous ? (anonAuthor?.uid ?? 0) : (th?.uid ?? 0);
   const authorV = th?.anonymous ? (anonAuthor?.v ?? '0') : (th?.uv ?? '0');
 
