@@ -17,6 +17,8 @@ export class ApiError extends Error {
   constructor(
     public readonly code: number,
     message: string,
+    /** HTTP 状态码：业务错误是 HTTP 200 + 信封 code，只有守卫/路由级异常才是 4xx（如后台守卫 403） */
+    public readonly status: number = 200,
   ) {
     super(message);
     this.name = 'ApiError';
@@ -76,10 +78,25 @@ export function onSessionExpired(fn: () => void): void {
   sessionExpiredNotify = fn;
 }
 
+/**
+ * 后台守卫拒绝通知（由 AdminLayout 挂载时注册、卸载时置 null，避免 api ↔ admin store 循环依赖）：
+ * /api/admin/* 被 adminGuard 以 HTTP 403 + NO_PERMISSION 拒绝（admin_at 缺失/过期/降组/改密吊销）时触发，
+ * 后台壳据此立刻撤掉骨架、只挂重新验证登录框。离开后台区后置 null，迟到的 403 不再改后台状态。
+ */
+let adminGuardDeniedNotify: (() => void) | null = null;
+export function onAdminGuardDenied(fn: (() => void) | null): void {
+  adminGuardDeniedNotify = fn;
+}
+
+/** 后台守卫拒绝的判定口径：路径在 /api/admin/* 且 HTTP 403 + 信封 NO_PERMISSION（admin 模块的业务错误是 HTTP 200） */
+function isAdminGuardDenied(path: string, res: Response, body: ApiEnvelope): boolean {
+  return res.status === 403 && body.code === Code.NO_PERMISSION && (path === '/api/admin' || path.startsWith('/api/admin/'));
+}
+
 /** 信封解包（§6.1）：code<0 抛出；data 平铺返回；NOT_LOGIN 顺带触发会话失效通知 */
-function unwrap<T>(body: ApiEnvelope & { data?: T }): T {
+function unwrap<T>(body: ApiEnvelope & { data?: T }, httpStatus = 200): T {
   if (body.code === Code.NOT_LOGIN) sessionExpiredNotify?.();
-  if (body.code !== Code.OK) throw new ApiError(body.code, body.message);
+  if (body.code !== Code.OK) throw new ApiError(body.code, body.message, httpStatus);
   return body.data as T;
 }
 
@@ -89,29 +106,34 @@ async function envelopeOf(res: Response): Promise<ApiEnvelope & { data?: unknown
   // 继续显示「已登录」直到用户手动刷新。这里统一触发会话失效通知。
   if (res.status === 401) {
     sessionExpiredNotify?.();
-    throw new ApiError(Code.NOT_LOGIN, res.statusText || 'HTTP 401');
+    throw new ApiError(Code.NOT_LOGIN, res.statusText || 'HTTP 401', 401);
   }
   const ct = res.headers.get('content-type') ?? '';
   if (!ct.includes('application/json')) {
-    throw new ApiError(res.status >= 500 ? Code.SYSTEM_ERROR : res.status, res.statusText || `HTTP ${res.status}`);
+    throw new ApiError(res.status >= 500 ? Code.SYSTEM_ERROR : res.status, res.statusText || `HTTP ${res.status}`, res.status);
   }
   return (await res.json()) as ApiEnvelope & { data?: unknown };
 }
 
 /** 写请求：CSRF Cookie 丢失（浏览器重启/存储清理）时先 GET 刷新再重试一次，避免「已登录但所有写操作失败」 */
-async function sendWithCsrf<T>(doFetch: () => Promise<Response>): Promise<T> {
-  let body = await envelopeOf(await doFetch());
+async function sendWithCsrf<T>(path: string, doFetch: () => Promise<Response>): Promise<T> {
+  let res = await doFetch();
+  let body = await envelopeOf(res);
   if (body.code === Code.CSRF_FAILED) {
     await request('/api/health', { credentials: 'include' });
-    body = await envelopeOf(await doFetch());
+    res = await doFetch();
+    body = await envelopeOf(res);
   }
-  return unwrap<T>(body as ApiEnvelope & { data?: T });
+  if (isAdminGuardDenied(path, res, body)) adminGuardDeniedNotify?.();
+  return unwrap<T>(body as ApiEnvelope & { data?: T }, res.status);
 }
 
 /** 信封解包（§6.1）：code<0 抛出；data 平铺返回；opts.signal 供 React Query 取消 */
 export async function apiGet<T>(path: string, opts?: { signal?: AbortSignal }): Promise<T> {
   const res = await request(path, { credentials: 'include', ...(opts?.signal ? { signal: opts.signal } : {}) });
-  return unwrap<T>((await envelopeOf(res)) as ApiEnvelope & { data?: T });
+  const body = await envelopeOf(res);
+  if (isAdminGuardDenied(path, res, body)) adminGuardDeniedNotify?.();
+  return unwrap<T>(body as ApiEnvelope & { data?: T }, res.status);
 }
 
 function csrfToken(): string {
@@ -127,7 +149,7 @@ export function apiSend<T>(
   payload?: unknown,
   opts?: { signal?: AbortSignal },
 ): Promise<T> {
-  return sendWithCsrf<T>(() =>
+  return sendWithCsrf<T>(path, () =>
     request(path, {
       method,
       credentials: 'include',
@@ -152,7 +174,7 @@ export function getForumBriefs(): Promise<ForumBriefsPayload> {
 
 /** 表单写请求：不设 Content-Type（浏览器带 multipart boundary），保留 CSRF + credentials，解信封同 apiSend */
 function apiSendForm<T>(method: 'POST' | 'PUT', path: string, form: FormData): Promise<T> {
-  return sendWithCsrf<T>(() =>
+  return sendWithCsrf<T>(path, () =>
     request(
       path,
       {
@@ -537,9 +559,9 @@ export async function downloadAttachment(aid: number): Promise<void> {
   if (ct.includes('application/json')) {
     const body = (await res.json()) as ApiEnvelope;
     if (body.code === Code.NOT_LOGIN) sessionExpiredNotify?.();
-    throw new ApiError(body.code, body.message || uiT('download_failed'));
+    throw new ApiError(body.code, body.message || uiT('download_failed'), res.status);
   }
-  if (!res.ok) throw new ApiError(res.status, uiT('download_failed'));
+  if (!res.ok) throw new ApiError(res.status, uiT('download_failed'), res.status);
   const blob = await res.blob();
   const dispo = res.headers.get('content-disposition') ?? '';
   const m = /filename\*=UTF-8''([^;]+)/i.exec(dispo);

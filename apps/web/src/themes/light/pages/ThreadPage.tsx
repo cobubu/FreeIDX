@@ -1,7 +1,7 @@
 import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState, type MouseEvent } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
-import { Code, PageSize, type FavoriterItem, type FrontKey, type HotPostsData, type PostItem, type ThreadDetail } from '@freeidx/shared';
+import { Code, PageSize, listableAttaches, type FavoriterItem, type FrontKey, type HotPostsData, type PostItem, type ThreadDetail } from '@freeidx/shared';
 import { ApiError, apiGet, checkAudit, createReply, deletePost, fetchPostReplies, fetchQuickReplyMessage, fmtDate, getThreadPaylist, modThreads, payThread, recycleThread, toggleFavorite, toggleLike, togglePostLike, updatePost } from '../../../lib/api';
 import { apiErrorMessage } from '../../../lib/errors';
 import { idParam, posInt } from '../../../lib/params';
@@ -102,10 +102,11 @@ function getTitleCls(th: { digest: number; closed: number }): string {
   return 'text-lg font-medium leading-snug text-foreground';
 }
 
-/** 附件区（首帖）：列表组外壳 + 共用附件行（AttachRows：免费图片预览，其余走下载端点强校验） */
+/** 附件区（首帖）：列表组外壳 + 共用附件行；仅列出非图片/视频的文件（图片/视频已内联展示，无文件时整块不渲染） */
 function Attaches({ post }: { post: PostItem }) {
   const t = useT();
-  if (!post.attaches?.length) return null;
+  const list = listableAttaches(post.attaches);
+  if (!list.length) return null;
   return (
     <div className="mt-5 overflow-hidden rounded-[5px] border border-zh-line bg-lt-soft">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zh-line px-4 py-2.5">
@@ -113,10 +114,10 @@ function Attaches({ post }: { post: PostItem }) {
           <Icon name="attachment" className="size-4 text-lt-grey" />
           <h4 className="text-sm font-medium">{t('attach_list')}</h4>
         </div>
-        <span className="text-xs text-lt-grey">{t('attach_count', { count: post.attaches.length })}</span>
+        <span className="text-xs text-lt-grey">{t('attach_count', { count: list.length })}</span>
       </div>
       <div className="p-2">
-        <AttachRows attaches={post.attaches} />
+        <AttachRows attaches={list} />
       </div>
     </div>
   );
