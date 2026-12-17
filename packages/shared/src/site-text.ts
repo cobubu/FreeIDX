@@ -82,6 +82,20 @@ export function siteTitleOf(setting: Pick<SiteSetting, 'sitename' | 'desc' | 'br
   return name ? `${name} - ${tagline}` : tagline;
 }
 
+/**
+ * 去掉标题尾部已经带上的站点名后缀（` - 站点名` / `| 站点名` / `｜ 站点名` / `_ 站点名` / `— 站点名`）。
+ * 后台版块 SEO 标题常写成「版块名 - 关键词 | FreeIDX」，配合 withSiteName 追加会导致 `… | FreeIDX - FreeIDX`；
+ * 落库值与面包屑都用本函数剥掉重复后缀，返回空串时原样返回输入。
+ */
+export function stripSiteSuffix(title: string, siteName: string): string {
+  const t = String(title ?? '').trim();
+  const n = String(siteName ?? '').trim();
+  if (!t || !n) return t;
+  const esc = n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const re = new RegExp(`\\s*(?:[-–—|｜_]|::)\\s*${esc}\\s*$`, 'i');
+  return t.replace(re, '').trim() || t;
+}
+
 /** 站点级 `<meta description>`：desc 优先，缺失时退回 brief 的纯文本，再压缩到上限 */
 export function siteDescriptionOf(setting: Pick<SiteSetting, 'desc' | 'brief'>): string {
   return clipText(siteTaglineOf(setting), SITE_DESC_MAX);

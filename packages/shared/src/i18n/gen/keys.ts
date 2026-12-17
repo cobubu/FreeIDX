@@ -1835,6 +1835,7 @@ export type ApiKey =
   | 'runlevel.memberRwLogin'
   | 'sec.masterKeyInvalid'
   | 'seo.author'
+  | 'seo.forums'
   | 'seo.home'
   | 'seo.nextPage'
   | 'seo.replies'
