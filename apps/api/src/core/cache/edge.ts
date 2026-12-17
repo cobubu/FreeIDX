@@ -441,7 +441,7 @@ export function edgeCache() {
 /**
  * 壳 HTML 的 TTL（秒）。
  *
- * 壳页只承载「启用主题 id + 站点语言 + 站点标题/描述」——全是**全站同值**的信息，
+ * 壳页只承载「启用主题 id + 站点语言 + 站点标题/描述 + 顶栏公共配置（setting.nav / ext.light）」——全是**全站同值**的信息，
  * 与请求路径、访客身份都无关（注入逻辑见 apps/api/src/index.ts 的 injectShell）。
  * 因此整个站点只占**一条**缓存条目、所有深链共用（见 shellKeyRequest），
  * 命中率不随长尾 URL 摊薄 —— 这是 HTML 缓存最容易做砸的地方。

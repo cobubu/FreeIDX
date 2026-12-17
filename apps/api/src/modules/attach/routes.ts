@@ -1,6 +1,6 @@
 /**
  * R2 附件全流程（T2-8，§9）：
- *  POST   /api/attachments                  上传（base64 `data` 或 multipart `file`，≤20M、白名单、名单外改名 `_ext`）→ R2 tmp/ + attach(status=0)，返回 aid 数组
+ *  POST   /api/attachments                  上传（base64 `data` 或 multipart `file`，≤20M、白名单、名单外改名 `_ext`）→ R2 attach/YYYYmm + attach(status=0)，返回 aid 数组
  *  DELETE /api/attachments/:aid             临时件按 uid+status=0 校验；正式件本人或版主 allowdelete
  *  GET    /api/attachments/:aid/preview     内联预览（pending 仅本人；入库附件免扣但付费附件/付费主题附件需购买）
  *  GET    /api/attachments/:aid/download    allowdown 校验 + downloads+1 + 原名 disposition
@@ -31,7 +31,6 @@ import {
   mimeFor,
   storageExt,
   thumbKey,
-  tmpKey,
   ymDir,
   attachType,
 } from './core';
@@ -135,11 +134,17 @@ async function createAttachment(c: Ctx): Promise<Response> {
   const ext = fileExt(name, 7);
   const filetype = attachType(ext);
   const stored = storageExt(ext); // 名单外前缀 `_` 防执行
-  const key = tmpKey(v.uid, stored);
-  // 暂存桶内容统一按二进制写（预览/下载侧决定呈现），避免 tmp 对象被内容嗅探执行
+  const created = now();
+  /**
+   * 直接写最终 attach/YYYYmm 目录（status=0 暂存态仍按行管控）：关联时只翻 status/tid/pid，
+   * 不再做 tmp→attach 的 get+put+delete 三次 R2 往返（每张图省 3 个子请求，防免费层 50 子请求
+   * 上限在发帖/编辑尾部被打爆导致「主题已落库却报错」→ 重试重复发帖 / 编辑保存失败 / 裂图）。
+   * 未关联的 status=0 行仍由 attachGc（删对象 + 删行）与后台 R2 维护兜底清理。
+   */
+  const key = attachKey(ymDir(created), stored);
+  // 暂存桶内容统一按二进制写（预览/下载侧决定呈现），避免对象被内容嗅探执行
   await filesBucket(c.env).put(key, bytes, { httpMetadata: { contentType: 'application/octet-stream' } });
 
-  const created = now();
   // 付费附件价格（T5-2，§15.1）：credits 已在上方归一为非负整数（0=免费）
   const row = await core.db
     .prepare<{ aid: number }>(
@@ -149,7 +154,11 @@ async function createAttachment(c: Ctx): Promise<Response> {
     .bind(v.uid, bytes.length, width, height, key, name, filetype, created, isimage, creditsPrice)
     .first<{ aid: number }>();
   const aid = Number(row?.aid ?? 0);
-  if (!aid) throw new AppError(Code.SYSTEM_ERROR, t('attach.writeFailed'));
+  if (!aid) {
+    // 行写失败：回收刚落的对象，避免留下无主对象
+    await filesBucket(c.env).delete(key).catch(() => undefined);
+    throw new AppError(Code.SYSTEM_ERROR, t('attach.writeFailed'));
+  }
 
   /* 缩略图落盘（仅图片）：体积/魔数任一不符就丢弃——它是纯优化，失败了预览自动回退原图。
      key 用 aid 而非派生自 filename，故无需在 associateAttachments 里跟着移动。 */
@@ -499,8 +508,10 @@ interface AssocArgs {
 
 /**
  * 关联待上传附件到帖子（§9.3 无 message 串替换）：
- * 仅处理【本 uid + status=0 + 命中 aid】的行；tmp→attach/YYYYmm 移动、status=1、images/files 计数回写（首帖并回写 thread）。
- * R2 I/O 不计 CPU；无匹配则整体跳过（零额外查询）。
+ * 仅处理【本 uid + status=0 + 命中 aid】的行：status=1、tid/pid 回写、images/files 计数（首帖并回写 thread）。
+ * 新上传件在 POST /api/attachments 时已直接写最终 attach/YYYYmm 目录，本函数**零 R2 读取/搬运**；
+ * 仅兼容存量 tmp/ 行：批量移动（多件一次批删旧 key，R2 批量删除计 1 个子请求）。
+ * 任一附件对象缺失/搬运失败只跳过该件（保留 status=0 交 GC），绝不把已提交的发帖/编辑打成 500。
  */
 export async function associateAttachments(a: AssocArgs): Promise<void> {
   const aids = a.aids.filter((x) => Number.isFinite(x) && x > 0);
@@ -517,22 +528,32 @@ export async function associateAttachments(a: AssocArgs): Promise<void> {
   const bucket = filesBucket(a.env);
   const ym = ymDir(now());
   const stmts: Stmt[] = [];
+  const legacyDeletes: string[] = [];
   let images = 0;
   let files = 0;
   for (const r of rows.results) {
     const oldKey = String(r.filename);
-    const stored = fileExt(oldKey); // 含 `_ext` 名单外形态一并保留
-    const newKey = attachKey(ym, stored);
-    const obj = await bucket.get(oldKey);
-    if (!obj || obj.body == null) {
-      // R2 对象缺失（GC 提前回收/写入延迟/抖动）：不能把 newKey 写成 status=1 的正式行，
-      // 否则该附件永久 404 且再无回收/修复路径。保留 status=0 交由 GC 处理，也不计 images/files。
-      // 正文里的 <img> 此时只剩一个空壳地址（裂图），所以必须留痕：否则线上只会看到「图没了」却说不出原因。
-      console.warn(`[attach:associate] ${t0('attach.logTmpMissing', { aid: r.aid, key: oldKey })}`);
-      continue;
+    let newKey = oldKey;
+    if (oldKey.startsWith('tmp/')) {
+      // 存量暂存件：移动到最终 attach/YYYYmm 目录（新上传件已在最终目录，直接跳过 R2）
+      const stored = fileExt(oldKey); // 含 `_ext` 名单外形态一并保留
+      newKey = attachKey(ym, stored);
+      try {
+        const obj = await bucket.get(oldKey);
+        if (!obj || obj.body == null) {
+          // R2 对象缺失（GC 提前回收/写入延迟/抖动）：不能把 newKey 写成 status=1 的正式行，
+          // 否则该附件永久 404 且再无回收/修复路径。保留 status=0 交由 GC 处理，也不计 images/files。
+          // 正文里的 <img> 此时只剩一个空壳地址（裂图），所以必须留痕：否则线上只会看到「图没了」却说不出原因。
+          console.warn(`[attach:associate] ${t0('attach.logTmpMissing', { aid: r.aid, key: oldKey })}`);
+          continue;
+        }
+        await bucket.put(newKey, obj.body as ArrayBufferView, { httpMetadata: { contentType: 'application/octet-stream' } });
+        legacyDeletes.push(oldKey);
+      } catch (err) {
+        console.warn(`[attach:associate] move failed aid=${r.aid} key=${oldKey}:`, err instanceof Error ? err.message : err);
+        continue;
+      }
     }
-    await bucket.put(newKey, obj.body as ArrayBufferView, { httpMetadata: { contentType: 'application/octet-stream' } });
-    await bucket.delete(oldKey);
     if (Number(r.isimage) > 0) images++;
     else files++;
     stmts.push(
@@ -548,6 +569,10 @@ export async function associateAttachments(a: AssocArgs): Promise<void> {
     stmts.push(a.db.prepare('UPDATE bbs_thread SET images = images + ?, files = files + ? WHERE tid = ?').bind(images, files, a.tid) as unknown as Stmt);
   }
   await a.db.batch(stmts);
+  if (legacyDeletes.length) {
+    // 批量删旧 key（R2 数组删除计 1 次子请求）；失败只留孤儿对象，由 tmp/ 生命周期规则兜底
+    await bucket.delete(legacyDeletes).catch(() => undefined);
+  }
 }
 
 export function attachRoutes(): Hono<ReadEnv> {

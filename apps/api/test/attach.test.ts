@@ -117,7 +117,7 @@ describe('POST /api/attachments（base64）', () => {
     expect(((await res.json()) as { code: number }).code).toBe(Code.VALIDATION_ERROR);
   });
 
-  it('合法上传 → 写 R2 tmp/ + INSERT(status=0) + 预览 URL', async () => {
+  it('合法上传 → 写 R2 attach/YYYYmm（最终目录）+ INSERT(status=0) + 预览 URL', async () => {
     const r = makeEnv(baseRules());
     const res = await app.request('/api/attachments', {
       method: 'POST', headers: { 'content-type': 'application/json', ...authHeaders() },
@@ -128,8 +128,9 @@ describe('POST /api/attachments（base64）', () => {
     expect(body.data.aid).toBe(42);
     expect(body.data.url).toBe('/api/attachments/42/preview');
     expect(body.data.status).toBe(0);
-    const tmpKeys = [...r.r2.store.keys()].filter((k) => /^tmp\/1_.+\.png$/.test(k));
-    expect(tmpKeys.length).toBe(1);
+    const attachKeys = [...r.r2.store.keys()].filter((k) => /^attach\/\d{6}\/.+\.png$/.test(k));
+    expect(attachKeys.length).toBe(1);
+    expect([...r.r2.store.keys()].some((k) => k.startsWith('tmp/'))).toBe(false);
   });
 
   it('名单外扩展名 → R2 key 前缀 `_ext` 防执行', async () => {
@@ -301,6 +302,31 @@ describe('发帖关联 attachAids（§9.3 无 message 串替换）', () => {
     expect(r.calls.some((c) => /UPDATE bbs_thread SET images = images \+ \?, files = files \+ \?/.test(c.sql))).toBe(true);
     const upd = r.calls.find((c) => /UPDATE bbs_post SET images/.test(c.sql));
     expect(upd?.params).toEqual([1, 1, 100]);
+  });
+
+  it('新上传件已在 attach/ 最终目录 → 关联只翻 DB，不读写 R2（省掉每图 3 次 R2 子请求）', async () => {
+    const rules = baseRules();
+    const assoc = rules.find((x) => /SELECT aid,filename,isimage FROM bbs_attach WHERE uid/.test(x.test.source));
+    const finalKey = 'attach/202612/finalabc.png';
+    if (assoc) assoc.rows = [{ aid: 9, filename: finalKey, isimage: 1 }];
+    rules.unshift(
+      { test: /INSERT INTO bbs_post/, first: { pid: 100 }, rows: [{ pid: 100 }] },
+      { test: /INSERT INTO bbs_thread/, first: { tid: 500 }, rows: [{ tid: 500 }] },
+      { test: /FROM bbs_thread WHERE tid = \?/, first: () => ({ fid: 1, closed: 0, top: 0, subject: '原标题', uid: 1, lastpid: 88 }) },
+      { test: /UPDATE bbs_|DELETE FROM bbs_post|DELETE FROM bbs_thread|INSERT INTO bbs_my/, rows: [] },
+    );
+    const r = makeEnv(rules);
+    r.r2.store.set(finalKey, { data: new TextEncoder().encode('PNG') });
+    const res = await app.request('/api/threads', {
+      method: 'POST', headers: { 'content-type': 'application/json', ...authHeaders() },
+      body: JSON.stringify({ fid: 1, subject: '已在最终目录', message: '<p>x</p>', doctype: 0, attachAids: [9] }),
+    }, r.env as never);
+    expect(((await res.json()) as { code: number }).code).toBe(Code.OK);
+    // 对象原地保留，key 不变
+    expect(r.r2.store.has(finalKey)).toBe(true);
+    expect([...r.r2.store.keys()]).toEqual([finalKey]);
+    const upd = r.calls.find((c) => /UPDATE bbs_attach SET tid = \?, pid = \?, filename = \?, status = 1/.test(c.sql));
+    expect(upd?.params && (upd.params[2] as string)).toBe(finalKey);
   });
 });
 

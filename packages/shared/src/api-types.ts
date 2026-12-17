@@ -472,6 +472,8 @@ export interface CreateThreadReq {
   anonymous?: boolean;
   /** 匿名展示名（≤20 字；留空使用插件默认匿名名）；仅在 anonymous=true 时生效 */
   anonName?: string;
+  /** 发帖幂等键（0037）：同一份内容重试复用同一 token；重复请求返回原 tid/pid，不再落第二条主题 */
+  clientToken?: string;
 }
 
 export interface CreatePostReq {
