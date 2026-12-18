@@ -69,8 +69,8 @@ function newClientToken(): string {
 /** 发帖页（§4.4，/new 或 /forum/:fid/new）：
  *  两栏 —— 左主表单卡（8/12 栅格：版块/标题 + Composer + 标签选择 + 收费设置）、
  *  右功能卡（4/12 栅格，tabs 功能/附件，sticky）。提交仍走 Composer 内按钮 → POST /api/threads（doctype=0）。
- *  版块两级（0018）：一级 + 二级分开选 —— 先在一级列表里选父版块，有二级版块时再进二级列表选目标版块；
- *  一级版块本身没有二级版块则一步到位，提交时 fid 才确定。 */
+ *  版块两级（0018）：一级 + 二级分开选 —— 二级版块可选：选了一级版块后未选二级时直接发到一级版块，
+ *  需要细分时再从二级列表里选子版块（二级列表顶部也提供「仅选一级版块」选项）。 */
 export function ComposePage() {
   const t = useT();
   /* 版块名多语言（0027）：按当前界面语言取词 */
@@ -110,9 +110,9 @@ export function ComposePage() {
   }, [forumlist, topForums, wantedFid]);
   /* 当前一级版块下的二级版块；为空 = 单级版块，一步即可选定 */
   const currentKids = currentTop ? kidsOf(currentTop.fid) : [];
-  /* 目标版块：一级版块有二级版块时必须落到某个二级版块才算选定（先一级、再二级，两级分开选） */
+  /* 目标版块：一级版块本身即可发帖（二级版块可选）；选了二级版块则落到该二级版块，未选则发到一级版块 */
   const currentKid = currentKids.find((k) => k.fid === wantedFid);
-  const fid = currentTop && (currentKids.length === 0 || currentKid) ? wantedFid : 0;
+  const fid = currentTop && (wantedFid === currentTop.fid || currentKid) ? wantedFid : 0;
   /* 当前选中版块（收费/语言等按最终 fid 取） */
   const currentForum = forumlist.find((f) => f.fid === fid);
   /* 版块生效内容语言（0024，自身绑定或继承父版块）：非空时发帖语言锁定为该语言，服务端同样强制 */
@@ -298,8 +298,8 @@ export function ComposePage() {
   const submit = async (change: ComposerSubmit) => {
     if (submitLockRef.current) return;
     if (!fid) {
-      /* 已选一级版块、缺二级版块时给出更具体的提示（两级分开选，缺哪级说哪级） */
-      setErr(currentKids.length > 0 ? t('please_select_sub_forum') : t('please_select_forum'));
+      /* 未选版块 / 版块无效：二级版块可选，已选一级版块时 fid 必然有值 */
+      setErr(t('please_select_forum'));
       return;
     }
     if (!subject.trim()) {
@@ -388,7 +388,7 @@ export function ComposePage() {
                   <Icon name="folder" className="size-4 shrink-0 text-zh-grey" />
                 )}
                 <span className={cx('max-w-[10rem] truncate', !currentKid && 'text-lt-grey')}>
-                  {currentKid ? fname(currentKid) : t('forum_sub_label')}
+                  {currentKid ? fname(currentKid) : t('forum_sub_optional')}
                 </span>
                 <Icon name="chevron_down" className="size-4 shrink-0 text-zh-grey" />
               </button>
@@ -668,6 +668,25 @@ export function ComposePage() {
                 {t('forum_sub_label')}
                 <span className="truncate font-normal text-lt-grey">· {dlgTopForum ? fname(dlgTopForum) : ''}</span>
               </p>
+              {/* 二级版块可选：不选时直接发布到当前一级版块（默认/清空二级选择都走这里） */}
+              <button
+                type="button"
+                aria-pressed={!currentKid && currentTop?.fid === dlgTop}
+                className={cx(
+                  'mb-2 flex w-full min-w-0 items-center gap-1.5 rounded-[8px] border px-2.5 py-2 text-left text-sm transition-colors',
+                  !currentKid && currentTop?.fid === dlgTop
+                    ? 'border-brand bg-[rgba(41,151,247,0.08)]'
+                    : 'border-zh-line bg-lt-soft hover:bg-zh-row-hover',
+                )}
+                onClick={() => {
+                  if (dlgTopForum) pickForum(dlgTopForum);
+                }}
+              >
+                <Icon name="folder" className="size-4 shrink-0 text-zh-grey" />
+                <span className="min-w-0 flex-1 truncate">
+                  {dlgTopForum ? fname(dlgTopForum) : ''} · {t('forum_top_label')}
+                </span>
+              </button>
               <div className="grid max-h-[60vh] grid-cols-2 gap-2 overflow-y-auto sm:grid-cols-3">
                 {kidsOf(dlgTop).map((f) => (
                   <ForumPickCard key={f.fid} f={f} on={f.fid === currentKid?.fid} onClick={() => pickForum(f)} />
