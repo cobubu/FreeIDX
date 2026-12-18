@@ -247,7 +247,6 @@ export type FrontKey =
   | 'forum_moderators'
   | 'forum_nav'
   | 'forum_sub_label'
-  | 'forum_sub_optional'
   | 'forum_top_label'
   | 'forum_top_threads'
   | 'fresh_publish'

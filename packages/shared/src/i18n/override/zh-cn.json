@@ -573,8 +573,7 @@
   "editor_align_right": "右对齐",
   "editor_align_justify": "两端对齐",
   "editor_horizontal_rule": "水平线",
-  "editor_code": "代码",
-  "forum_sub_optional": "二级版块（可选）"
+  "editor_code": "代码"
  },
  "admin": {
   "setting_title_tagline": "标题定位短语",

@@ -573,8 +573,7 @@
   "editor_align_right": "Rechtsbündig",
   "editor_align_justify": "Blocksatz",
   "editor_horizontal_rule": "Trennlinie",
-  "editor_code": "Quellcode",
-  "forum_sub_optional": "Unterforum (optional)"
+  "editor_code": "Quellcode"
  },
  "admin": {
   "setting_title_tagline": "Titel-Zusatz",

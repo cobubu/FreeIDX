@@ -573,8 +573,7 @@
   "editor_align_right": "ชิดขวา",
   "editor_align_justify": "เต็มแนว",
   "editor_horizontal_rule": "เส้นแนวนอน",
-  "editor_code": "โค้ด",
-  "forum_sub_optional": "บอร์ดย่อย (ไม่บังคับ)"
+  "editor_code": "โค้ด"
  },
  "admin": {
   "setting_title_tagline": "วลีต่อท้ายชื่อเรื่อง",

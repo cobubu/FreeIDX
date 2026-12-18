@@ -573,8 +573,7 @@
   "editor_align_right": "Align right",
   "editor_align_justify": "Justify",
   "editor_horizontal_rule": "Horizontal line",
-  "editor_code": "Code",
-  "forum_sub_optional": "Sub-forum (optional)"
+  "editor_code": "Code"
  },
  "admin": {
   "setting_title_tagline": "Title tagline",

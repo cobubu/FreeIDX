@@ -574,8 +574,7 @@
   "editor_align_right": "По правому краю",
   "editor_align_justify": "По ширине",
   "editor_horizontal_rule": "Горизонтальная линия",
-  "editor_code": "Код",
-  "forum_sub_optional": "Подраздел (необязательно)"
+  "editor_code": "Код"
  },
  "admin": {
   "setting_title_tagline": "Подзаголовок заголовка",

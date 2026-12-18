@@ -573,8 +573,7 @@
   "editor_align_right": "오른쪽 정렬",
   "editor_align_justify": "양쪽 정렬",
   "editor_horizontal_rule": "가로줄",
-  "editor_code": "코드",
-  "forum_sub_optional": "하위 게시판 (선택)"
+  "editor_code": "코드"
  },
  "admin": {
   "setting_title_tagline": "제목 보조 문구",
