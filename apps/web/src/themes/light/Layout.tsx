@@ -1014,8 +1014,27 @@ export function Layout({ children }: { children?: ReactNode }) {
                 </li>
               ))}
               {light.themeCopyrightSwitch && (
-                <li className="text-xs text-lt-grey">
-                  © {new Date().getFullYear()} {setting?.sitename || 'FreeIDX'} · Powered by FreeIDX
+                <li className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-lt-grey">
+                  <span>
+                    © {new Date().getFullYear()} {setting?.sitename || 'FreeIDX'} · Powered by{' '}
+                    <a
+                      href="https://www.freeidx.com"
+                      target="_blank"
+                      rel="noreferrer"
+                      className="transition-colors hover:text-brand"
+                    >
+                      FreeIDX
+                    </a>
+                  </span>
+                  <span aria-hidden="true">·</span>
+                  <a
+                    href="https://github.com/cobubu/FreeIDX"
+                    target="_blank"
+                    rel="noreferrer"
+                    className="transition-colors hover:text-brand"
+                  >
+                    GitHub
+                  </a>
                 </li>
               )}
             </ul>
