@@ -6,7 +6,7 @@
  *  - 爬虫预渲染（R2 → 模板串兜底；人类 UA 不受影响；分页 noindex）
  *  - 停用 seo 插件后核心保底仍可收录（§16.4 验收）
  */
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { app } from '../src/index';
 import { l0Clear } from '../src/core/cache';
 import { assembleRobots, CORE_ROBOTS_BASE, newPageMeta, SEO_HTML_MARK } from '../src/modules/seo/core';
@@ -55,8 +55,8 @@ function rules(extState?: Record<string, unknown>): SqlRule[] {
   ];
 }
 
-function envFor(extState?: Record<string, unknown>, files: Record<string, string> = {}) {
-  const fake = fakeD1Sql(rules(extState));
+function envFor(extState?: Record<string, unknown>, files: Record<string, string> = {}, overrides: SqlRule[] = []) {
+  const fake = fakeD1Sql([...overrides, ...rules(extState)]);
   return {
     env: {
       DB: fake.db,
@@ -293,11 +293,73 @@ describe('爬虫预渲染分发（§16.1 核心管线）', () => {
     expect(html).toContain('"image":["http://localhost/api/attachments/20/preview"]');
   });
 
-  it('R2 已有 seo/2.html 产物（带当前格式版本标记）→ 直接吐出', async () => {
-    const stored = `<html>${SEO_HTML_MARK}PRERENDERED</html>`;
-    const { env } = envFor(undefined, { 'seo/2.html': stored });
+  it('R2 版本与主域名匹配 → 直接返回，不读取主题', async () => {
+    const stored = `<head><link rel="canonical" href="http://localhost/thread/2">${SEO_HTML_MARK}</head>`;
+    const { env, calls } = envFor(undefined, { 'seo/2.html': stored });
     const res = await app.request('/thread/2', { headers: BOT }, env as never);
     expect(await res.text()).toBe(stored);
+    expect(calls.some((c) => /FROM bbs_thread/.test(c.sql))).toBe(false);
+  });
+
+  it.each(['/thread/2', 'https://old.example/thread/2'])('R2 旧 canonical %s → 重建并按原 ETag 回写', async (url) => {
+    const stale = `<head><link rel="canonical" href="${url}">${SEO_HTML_MARK}</head>` +
+      '<body><link rel="canonical" href="http://localhost/thread/2"></body>';
+    const { env } = envFor(undefined, {}, [
+      { test: /FROM bbs_thread WHERE tid/, first: {
+        subject: '配图帖', username: 'admin', uid: 7, ok: 1, create_date: 1700000001,
+        image_urls: '/api/attachments/20/preview',
+      } },
+    ]);
+    const put = vi.fn().mockResolvedValue(null); // 并发编辑导致条件不匹配
+    const files = { get: async () => ({ etag: 'original', text: async () => stale }), put };
+    const waited: Promise<unknown>[] = [];
+    const res = await app.request(
+      '/thread/2',
+      { headers: BOT },
+      { ...env, FILES: files, SITE_URL: 'https://other.example' } as never,
+      { waitUntil: (p: Promise<unknown>) => waited.push(p) } as never,
+    );
+    await Promise.all(waited);
+    const html = await res.text();
+    expect(html).toContain('<link rel="canonical" href="http://localhost/thread/2">');
+    expect(html).toContain('"author":{"@type":"Person","name":"admin","url":"http://localhost/user/7"}');
+    expect(html).toContain('"item":"http://localhost/"');
+    expect(html).toContain('"item":"http://localhost/thread/2"');
+    expect(html).toContain('"image":["http://localhost/api/attachments/20/preview"]');
+    expect(put).toHaveBeenCalledExactlyOnceWith(
+      'seo/2.html',
+      html.replace('</head>', `${SEO_HTML_MARK}\n</head>`),
+      expect.objectContaining({ onlyIf: { etagMatches: 'original' } }),
+    );
+  });
+
+  it('分页不能用自身的 canonical 覆盖主题首页产物', async () => {
+    const { env } = envFor();
+    const put = vi.fn();
+    const files = { get: async () => ({ etag: 'old', text: async () => SEO_HTML_MARK }), put };
+    const res = await app.request('/thread/2/p/2', { headers: BOT }, { ...env, FILES: files } as never);
+    expect(await res.text()).toContain('<link rel="canonical" href="http://localhost/thread/2/p/2">');
+    expect(put).not.toHaveBeenCalled();
+  });
+
+  it('主域名为空时按请求域渲染，不固化临时域名或泄漏匿名作者', async () => {
+    const { env } = envFor(undefined, {}, [
+      { test: /FROM bbs_kv/, first: (p: readonly unknown[]) => p[0] === 'setting' ? { v: '{"url":""}' } : null },
+      { test: /FROM bbs_thread WHERE tid/, first: {
+        subject: '匿名帖', username: 'secret', uid: 7, anonymous: 1, anon_name: '路人', ok: 1, create_date: 1700000001,
+      } },
+    ]);
+    const put = vi.fn();
+    const files = { get: async () => ({ etag: 'old', text: async () => SEO_HTML_MARK }), put };
+    const res = await app.request(
+      'https://preview.example/thread/2', { headers: BOT }, { ...env, FILES: files, SITE_URL: '' } as never,
+    );
+    const html = await res.text();
+    expect(html).toContain('"item":"https://preview.example/thread/2"');
+    expect(html).toContain('"author":{"@type":"Person","name":"路人"}');
+    expect(html).not.toContain('/user/7');
+    expect(html).not.toContain('secret');
+    expect(put).not.toHaveBeenCalled();
   });
 
   it('R2 旧格式产物（无版本标记）→ 忽略并回落新模板串', async () => {

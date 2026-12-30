@@ -28,11 +28,11 @@ const AUTHOR = { uid: 1, gid: 1, username: 'admin', avatar: 7, password: 'x', sa
 const SEO_THREAD = { tid: 500, subject: '新标题', username: 'admin', create_date: 1700000000, posts: 0, views: 1, ok: 1 };
 
 /** 生成侧读取的 SELECT（须排在通用 bbs_thread/bbs_post 规则之前） */
-function seoRules(): SqlRule[] {
+function seoRules(setting = SETTING): SqlRule[] {
   return [
     { test: /SELECT tid,subject,username,create_date,posts,views,ok,content_buy,anonymous,anon_name,fid,uid,summary,image_urls,last_date FROM bbs_thread/, first: () => ({ ...SEO_THREAD, fid: 1, uid: 1, content_buy: 0 }) },
     { test: /SELECT message_fmt FROM bbs_post WHERE tid = \? ORDER BY pid ASC/, first: { message_fmt: '<p>正文</p>' } },
-    { test: /SELECT v FROM bbs_kv WHERE k = \?/, first: { v: SETTING } },
+    { test: /SELECT v FROM bbs_kv WHERE k = \?/, first: { v: setting } },
     { test: /SELECT v FROM bbs_cache/, first: null },
     { test: /REPLACE INTO bbs_cache/, rows: [] },
     { test: /DELETE FROM bbs_cache/, rows: [] },
@@ -102,6 +102,24 @@ describe('SEO 生成侧单元（T2-7）', () => {
     expect(html).toContain('<p>正文</p>');
     expect(html).toContain('http://localhost/thread/500');
     expect(d.r2.store.get(seoKey(500))?.opts).toMatchObject({ httpMetadata: { contentType: 'text/html; charset=utf-8' } });
+  });
+
+  it('未配置有效主域名时不持久化相对路径', async () => {
+    const d = makeDeps(seoRules(JSON.stringify({ url: '' })));
+    d.env.SITE_URL = 'invalid';
+    const ok = await generateThreadSeoHtml({ db: d.db as never, cache: d.cache, env: d.env as never }, 500);
+    expect(ok).toBe(false);
+    expect(d.r2.store.size).toBe(0);
+  });
+
+  it('后台未配置网址时使用 SITE_URL 生成绝对地址', async () => {
+    const d = makeDeps(seoRules(JSON.stringify({ url: '' })));
+    d.env.SITE_URL = 'https://forum.example/';
+    await generateThreadSeoHtml({ db: d.db as never, cache: d.cache, env: d.env as never }, 500);
+    const html = d.r2.store.get(seoKey(500))?.value;
+    expect(html).toContain('<link rel="canonical" href="https://forum.example/thread/500">');
+    expect(html).toContain('"url":"https://forum.example/user/1"');
+    expect(html).toContain('"item":"https://forum.example/thread/500"');
   });
 
   it('generateThreadSeoHtml：主题不存在 → false 且不写产物', async () => {

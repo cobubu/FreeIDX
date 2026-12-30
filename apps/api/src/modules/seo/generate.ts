@@ -17,13 +17,13 @@ import { anonNameOf, isAnonymous } from '../../core/anon';
 import { canonicalBaseFromSetting } from '../../core/site';
 import { getExecCtx, type ReadEnv } from '../shared';
 import {
-  SEO_HTML_MARK,
   buildThreadArticleHtml,
   enhancePrerenderImages,
   firstAttachmentImage,
   forumInfoOf,
   newPageMeta,
   renderFallbackHtml,
+  storeThreadSeoHtml,
   threadBodyHtml,
   threadDescriptionOf,
   threadTextOf,
@@ -62,7 +62,7 @@ interface ThreadSeoRow {
 export const seoKey = (tid: number): string => `seo/${tid}.html`;
 
 /**
- * 生成并写入单主题 SEO HTML。返回：true=已写、false=主题不存在（调用方应删除产物）。
+ * 生成并写入单主题 SEO HTML。返回：true=已写、false=不可生成（调用方应删除旧产物）。
  * 不抛异常——失败由 catch 记录后返回 false，写请求不受影响（G3 写时定稿韧性）。
  */
 export async function generateThreadSeoHtml(deps: SeoDeps, tid: number): Promise<boolean> {
@@ -87,9 +87,10 @@ export async function generateThreadSeoHtml(deps: SeoDeps, tid: number): Promise
     const first = (firstRes?.results?.[0] ?? null) as { message_fmt: string } | null;
 
     const setting = await loadSetting(cache, db);
-    const t = createApiT(setting.lang);
-    // 写时定稿无请求上下文：主域名取后台「站点网址」优先，SITE_URL 兜底；都未配置则用相对路径
+    // 写时没有请求域。缺少主域名时交给请求期渲染，避免 R2 固化相对 canonical 和不完整的 JSON-LD。
     const site = canonicalBaseFromSetting(setting, env);
+    if (!site) return false;
+    const t = createApiT(setting.lang);
     const canonical = `${site}/thread/${tid}`;
     const paid = Number(th.content_buy) > 0;
     const fmt = first?.message_fmt ?? '';
@@ -135,11 +136,7 @@ export async function generateThreadSeoHtml(deps: SeoDeps, tid: number): Promise
       forumName: forum?.name,
     });
 
-    // 版本标记打进 head 注释：预渲染分发只认带标记的产物，旧格式 R2 对象自动回落新模板串
-    const html = renderFallbackHtml(meta, body).replace('</head>', `${SEO_HTML_MARK}\n</head>`);
-    await env.FILES.put(seoKey(tid), html, {
-      httpMetadata: { contentType: 'text/html; charset=utf-8', cacheControl: 'public, max-age=3600' },
-    });
+    await storeThreadSeoHtml(env.FILES, seoKey(tid), renderFallbackHtml(meta, body));
     return true;
   } catch (err) {
     console.warn(`[seo] generate html failed for tid=${tid}:`, err);

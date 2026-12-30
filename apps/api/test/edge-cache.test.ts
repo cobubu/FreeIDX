@@ -489,6 +489,14 @@ describe('边缘缓存：爬虫预渲染前置', () => {
     expect(second.source.calls.some((c) => /FROM bbs_thread/.test(c.sql))).toBe(false);
   });
 
+  it('主域名变更后，同一请求地址不复用旧域名的主题缓存', async () => {
+    await hit('/thread/2', BOT);
+    l0Clear();
+    const changed = envWithSetting({ url: 'https://forum.example' });
+    const { res } = await hit('/thread/2', BOT, changed);
+    expect(await res.text()).toContain('<link rel="canonical" href="https://forum.example/thread/2">');
+  });
+
   it('人类请求不吃爬虫条目（UA 分类进键）', async () => {
     await hit('/thread/2', BOT);
     const human = await hit('/thread/2', { 'user-agent': 'Mozilla/5.0 Chrome/120' }, envFor());
