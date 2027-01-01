@@ -32,7 +32,7 @@ import { escAttr, iconLinkTags } from '../../core/fmt';
 import { anonNameOf, isAnonymous } from '../../core/anon';
 import type { ExtensionsRuntime } from '../../core/extensions/registry';
 import { classifyUserAgent, matchPolicyCrawler, pageRoute } from '../../core/crawler';
-import { canonicalBase } from '../../core/site';
+import { canonicalBase, canonicalBaseFromSetting } from '../../core/site';
 import { redactPaidBlocks, stripPaidMarkers } from '../shared';
 import type { Env } from '../../types/env';
 
@@ -115,6 +115,27 @@ export const DEFAULT_OG_IMAGE = '/og-default.png';
 
 /** 生成侧 R2 静态页的格式版本标记：预渲染只认带该标记的产物，旧版 R2 对象自动回落新模板串 */
 export const SEO_HTML_MARK = '<!--seo:v2-->';
+
+function canonicalLink(url: string): string {
+  return `<link rel="canonical" href="${escAttr(url)}">`;
+}
+
+/** 仅匹配模板写入的 head，正文中的链接或标记不能让过期产物通过。 */
+function matchesThreadPage(html: string, canonical: string): boolean {
+  const end = html.indexOf('</head>');
+  if (end < 0) return false;
+  const head = html.slice(0, end);
+  return head.includes(SEO_HTML_MARK) && head.includes(canonicalLink(canonical));
+}
+
+/** 写时生成与旧产物修复使用相同格式。修复仅替换刚读到的版本，避免覆盖并发编辑或复活已删除的主题。 */
+export async function storeThreadSeoHtml(files: R2Bucket, key: string, html: string, etag?: string) {
+  const marked = html.replace('</head>', `${SEO_HTML_MARK}\n</head>`);
+  await files.put(key, marked, {
+    httpMetadata: { contentType: 'text/html; charset=utf-8', cacheControl: `public, max-age=${BOT_HTML_TTL}` },
+    ...(etag ? { onlyIf: { etagMatches: etag } } : {}),
+  });
+}
 
 /** 派生图 URL 版本号（与 apps/web/src/lib/post-html.ts 的 DERIVED_VER 保持一致） */
 const DERIVED_VER = '2';
@@ -276,7 +297,7 @@ export function renderFallbackHtml(meta: PageMeta, bodyHtml: string): string {
     `<html lang="${escAttr(meta.lang || 'en-us')}"><head><meta charset="utf-8">`,
     '<meta name="viewport" content="width=device-width, initial-scale=1">',
     `<title>${escAttr(meta.title)}</title>`,
-    `<link rel="canonical" href="${escAttr(meta.canonical)}">`,
+    canonicalLink(meta.canonical),
     meta.description ? `<meta name="description" content="${escAttr(meta.description)}">` : '',
     meta.noindex ? '<meta name="robots" content="noindex,follow">' : '',
     og,
@@ -659,8 +680,14 @@ export function prerender() {
         if (await runExtMiddlewares(c, rt)) return;
         if (uaClass !== 'searchbot') return next(); // 放行的 AI 爬虫：照旧不给正文，回落 SPA 壳
       }
-      // Cache API 前置：命中即出，插件中间件/D1/KV/R2 全部不触达（仅自定义域下真正生效，否则恒 miss）
-      const hit = await edgeLookup(c.req.url, 'searchbot');
+      // 复用 runlevel 已加载的设置。主域名变化时，即使请求域未变，也不能命中旧主题 HTML。
+      const edgeUrl = new URL(c.req.url);
+      let site = '';
+      if (route.kind === 'thread') {
+        site = canonicalBaseFromSetting(await loadSetting(cache, db), c.env);
+        edgeUrl.searchParams.set('fi-site', site);
+      }
+      const hit = await edgeLookup(edgeUrl.href, 'searchbot');
       if (hit) {
         c.res = hit;
         return;
@@ -670,30 +697,37 @@ export function prerender() {
         // 插件中间件先接管（契约 ①）：名单外搜索爬虫走的仍是这条原路径
         if (await runExtMiddlewares(c, rt)) return;
       }
-      // thread 预渲染产物：R2 get（I/O 不计 CPU）；只认带当前格式版本标记的产物，旧对象回落模板串
-      if (route.kind === 'thread' && route.id) {
+      // R2 只存主题首页。未配置主域名时按请求域渲染，不将请求域写入共享对象。
+      let stale: { key: string; etag: string } | undefined;
+      if (site && route.id && c.req.path === `/thread/${route.id}`) {
         const key = `seo/${route.id}.html`;
-        const r2 = c.env.FILES as unknown as { get?: (k: string) => Promise<{ text: () => Promise<string> } | null> };
-        const obj = await r2.get?.(key);
+        const obj = await c.env.FILES?.get?.(key);
         if (obj) {
           const html = await obj.text();
-          if (html.includes(SEO_HTML_MARK)) {
+          if (matchesThreadPage(html, site + c.req.path)) {
             c.res = new Response(html, {
               headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'public, max-age=3600' },
             });
-            edgeStore(c.req.url, 'searchbot', html, BOT_HTML_TTL, maybeCtx(c));
+            edgeStore(edgeUrl.href, 'searchbot', html, BOT_HTML_TTL, maybeCtx(c));
             return;
           }
+          if (obj.etag) stale = { key, etag: obj.etag };
         }
       }
-      const fb = await buildFallback(route, c as never);
+      const fb = await buildFallback(route, c);
       if (!fb) return next();
       await rt.bus.emit('render:head', fb.meta);
       const html = renderFallbackHtml(fb.meta, fb.body);
       c.res = new Response(html, {
         headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'public, max-age=3600' },
       });
-      edgeStore(c.req.url, 'searchbot', html, BOT_HTML_TTL, maybeCtx(c));
+      const ctx = maybeCtx(c);
+      edgeStore(edgeUrl.href, 'searchbot', html, BOT_HTML_TTL, ctx);
+      if (stale) {
+        const repair = storeThreadSeoHtml(c.env.FILES, stale.key, html, stale.etag)
+          .catch((err) => console.warn('[seo] refresh stale html failed:', err));
+        ctx?.waitUntil?.(repair);
+      }
       return;
     } catch (err) {
       console.warn('[seo] prerender fallback failed:', err);
