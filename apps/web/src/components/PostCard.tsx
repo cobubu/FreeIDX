@@ -266,8 +266,15 @@ export function PostCard(props: {
           </div>
         )}
 
-        {/* 引用块只渲染一份：服务端写回帖时已把引用前缀写进 message_fmt（带头像/作者名，旧帖同款），
-            这里再按 p.quoted 渲染一遍，同一段话会出现两条引用（2027-01 线上实例）。 */}
+        {/* 引用块只渲染一份：写回帖时服务端已把引用前缀写进 message_fmt（带头像/作者名，旧帖同款）。
+            这里仅在正文里**没有**引用块时兜底（编辑过的引用回复会被重建成纯正文，见 write/routes 的 quotepid:0），
+            否则同一段话会出现两条引用（2027-01 线上实例）。 */}
+        {p.quoted && !/blockquote/i.test(p.messageFmt ?? '') && (
+          <blockquote className="mt-2 mb-1 rounded-[8px] border-l-[3px] border-brand/55 bg-zh-quote px-3 py-2 text-[13px] leading-[1.7] text-ink-soft">
+            <span className="mr-1 font-semibold text-zh-blue">#{p.quoted.pid} {p.quoted.username}</span>
+            {p.quoted.messageSnippet}
+          </blockquote>
+        )}
 
         {editing ? (
           <div className="mt-2">
