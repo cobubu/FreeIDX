@@ -597,6 +597,13 @@ export interface SiteSetting {
   replyFirstPerThread?: number;
   /** 回帖奖励防刷：回帖最小有效字数（去空白，0=不过滤） */
   replyMinChars?: number;
+  /**
+   * 内容闸门公开口径（bootstrap 现算，仅下发是否开启与字数上下限；词表不下发）：
+   * 前台在回复框内提示字数要求并做本地预校验，避免写完发不出去却不知道原因。
+   */
+  contentGate?: 0 | 1;
+  contentMin?: number;
+  contentMax?: number;
   /** 精华有效期（天，后台可配；缺省 30/15/7）：设精华时写入 digest_until，到期由 cron 自动取消 */
   digestDays1?: number;
   digestDays2?: number;

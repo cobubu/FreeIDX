@@ -779,7 +779,14 @@
     "share_thread": "分享",
     "link_copied": "連結已複製",
     "link_copy_failed": "複製失敗，請手動複製網址列",
-    "new_message_unread_tip": "有新訊息未讀"
+    "new_message_unread_tip": "有新訊息未讀",
+    "reply_char_count": "已輸入 {n} 字",
+    "reply_char_range": "最少 {min} 字，最多 {max} 字",
+    "reply_char_min": "最少 {n} 字",
+    "reply_char_max": "最多 {n} 字",
+    "reply_too_short": "內容太短：至少 {n} 字（空格不計）",
+    "reply_too_long": "內容太長：最多 {n} 字",
+    "content_gate_hint": "含違禁詞會被拒絕，請修改後再發"
   },
   "admin": {
     "site_text_i18n_title": "{field}多語言",

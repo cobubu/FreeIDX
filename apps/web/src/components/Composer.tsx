@@ -15,6 +15,7 @@ import { deleteAttachment, uploadAttachment } from '../lib/api';
 import { apiErrorMessage } from '../lib/errors';
 import { fileToWebpThumb, fileToWebpUpload } from '../lib/image';
 import { useT } from '../lib/i18n';
+import { useAuth } from '../store/auth';
 import { VideoEmbed } from './VideoEmbed';
 import { Button } from './ui';
 
@@ -416,6 +417,13 @@ export function Composer(props: ComposerProps) {
     emit(editor, next);
   };
 
+  /* 内容闸门口径（bootstrap 下发的公开字数上下限）：在编辑器内直接提示并本地预校验，
+     不让用户写完一提交只收到一句看不懂的失败 */
+  const siteCfg = useAuth((s) => s.setting);
+  const gateOn = siteCfg?.contentGate === 1;
+  const charMin = gateOn ? Number(siteCfg?.contentMin ?? 0) : 0;
+  const charMax = gateOn ? Number(siteCfg?.contentMax ?? 0) : 0;
+
   const submit = async () => {
     if (!editor) return;
     const isMd = modeRef.current === 'md';
@@ -430,6 +438,15 @@ export function Composer(props: ComposerProps) {
       : /<iframe[^>]*\bsrc="[^"]+"/i.test(html);
     if (!text && !hasMedia) {
       setError(t('please_input_message'));
+      return;
+    }
+    const len = text.replace(/\s+/g, '').length;
+    if (charMin > 0 && len < charMin) {
+      setError(t('reply_too_short', { n: charMin }));
+      return;
+    }
+    if (charMax > 0 && len > charMax) {
+      setError(t('reply_too_long', { n: charMax }));
       return;
     }
     setError('');
@@ -669,6 +686,14 @@ export function Composer(props: ComposerProps) {
         </div>
       )}
       {error && <p className="px-3 pb-2 text-xs text-destructive">{error}</p>}
+      {gateOn && (charMin > 0 || charMax > 0) && (
+        <p className="flex flex-wrap items-center gap-x-2 gap-y-1 px-3 pb-1 text-xs text-lt-grey">
+          {charMin > 0 && charMax > 0 && <span>{t('reply_char_range', { min: charMin, max: charMax })}</span>}
+          {charMin > 0 && charMax <= 0 && <span>{t('reply_char_min', { n: charMin })}</span>}
+          {charMax > 0 && charMin <= 0 && <span>{t('reply_char_max', { n: charMax })}</span>}
+          <span className="text-zh-grey">{t('content_gate_hint')}</span>
+        </p>
+      )}
       {!hideSubmitBar && onSubmit && (
         <div className="flex items-center gap-2 border-t border-border px-3 py-2">
           <Button

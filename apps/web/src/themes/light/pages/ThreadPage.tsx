@@ -231,6 +231,16 @@ export function ThreadPage() {
   const [collapsed, setCollapsed] = useState(false);
   const [quick, setQuick] = useState('');
   const [quickErr, setQuickErr] = useState('');
+  /* 内容闸门公开口径（bootstrap 下发）：回复框内直接提示字数要求，并在提交前本地拦一次，
+     不再让人「一直发不出去还不知道为什么」 */
+  const siteCfg = useAuth((s) => s.setting);
+  const gateOn = siteCfg?.contentGate === 1;
+  const charMin = gateOn ? Number(siteCfg?.contentMin ?? 0) : 0;
+  const charMax = gateOn ? Number(siteCfg?.contentMax ?? 0) : 0;
+  /* 与后端 visibleLen 同口径：去掉空白后的码点数 */
+  const quickLen = quick.replace(/\s+/g, '').length;
+  const quickTooShort = charMin > 0 && quickLen > 0 && quickLen < charMin;
+  const quickTooLong = charMax > 0 && quickLen > charMax;
   /* 快捷回复的表情面板开关 + 输入框引用（要在光标处插入，不能只会追加到末尾） */
   const [emojiOpen, setEmojiOpen] = useState(false);
   const quickTaRef = useRef<HTMLTextAreaElement>(null);
@@ -932,6 +942,15 @@ export function ThreadPage() {
       setQuickErr(t('please_input_message'));
       return;
     }
+    const len = text.replace(/\s+/g, '').length;
+    if (charMin > 0 && len < charMin) {
+      setQuickErr(t('reply_too_short', { n: charMin }));
+      return;
+    }
+    if (charMax > 0 && len > charMax) {
+      setQuickErr(t('reply_too_long', { n: charMax }));
+      return;
+    }
     const html = `<p>${text.split(/\n+/).map(esc).join('</p><p>')}</p>`;
     try {
       await reply.mutateAsync({
@@ -944,9 +963,8 @@ export function ThreadPage() {
       });
       setQuick('');
     } catch (e) {
+      /* 曾经的 finally 里清空 quickErr：错误刚写就抹掉，回帖失败/被闸门拦下时界面毫无反馈 */
       setQuickErr(e instanceof Error ? e.message : t('submit_failed'));
-    } finally {
-      setQuickErr('');
     }
   };
 
@@ -1911,6 +1929,22 @@ const QUICK_EMOJIS = [
                             value={quick}
                             onChange={(e) => setQuick(e.target.value)}
                           />
+                          {/* 字数提示：实时计数 + 后台设定的上下限 + 违禁词告知 */}
+                          <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+                            <span className={cx(quickTooShort || quickTooLong ? 'font-medium text-destructive' : 'text-lt-grey')}>
+                              {t('reply_char_count', { n: quickLen })}
+                            </span>
+                            {charMin > 0 && charMax > 0 && (
+                              <span className="text-lt-grey">{t('reply_char_range', { min: charMin, max: charMax })}</span>
+                            )}
+                            {charMin > 0 && charMax <= 0 && (
+                              <span className="text-lt-grey">{t('reply_char_min', { n: charMin })}</span>
+                            )}
+                            {charMax > 0 && charMin <= 0 && (
+                              <span className="text-lt-grey">{t('reply_char_max', { n: charMax })}</span>
+                            )}
+                            {gateOn && <span className="text-zh-grey">{t('content_gate_hint')}</span>}
+                          </div>
                           {quickErr && <p className="mt-1 text-xs text-destructive">{quickErr}</p>}
                           <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
                             <button

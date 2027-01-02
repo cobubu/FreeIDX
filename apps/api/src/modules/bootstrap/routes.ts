@@ -10,6 +10,7 @@ import type { GroupForAccess } from '../../core/access';
 import { forumListAccessFilter } from '../../core/access';
 import { hasSeeCheck } from '../../core/check';
 import { forumLangOf, forumRankCompare, loadForumlist, loadGrouplist, loadSetting, loadViewer } from '../../core/loaders';
+import { loadSensitive } from '../../core/sensitive';
 import { remember } from '../../core/cache';
 import { unescapeHtmlEntities } from '../../core/fmt';
 import { getEmailProvider } from '../../core/email';
@@ -58,7 +59,7 @@ export function bootstrapRoutes(): Hono<ReadEnv> {
 
   app.get('/api/bootstrap', async (c) => {
     const { db, cache } = core(c);
-    const [forumlist, grouplist, viewer, setting, mailOn] = await Promise.all([
+    const [forumlist, grouplist, viewer, setting, mailOn, sensitive] = await Promise.all([
       loadForumlist(cache, db),
       loadGrouplist(cache, db),
       loadViewer(cache, db, c),
@@ -67,6 +68,9 @@ export function bootstrapRoutes(): Hono<ReadEnv> {
       // 前台必须按「实际生效」口径渲染验证码框，否则会给出必填验证码、发码却永远失败的死路。
       // 60s 读穿缓存：本接口是热点，不能每次 bootstrap 都去解密一次 secret。
       remember(cache, 'email:on', async () => (await getEmailProvider(c.env, db, cache)) !== null),
+      // 内容闸门的公开口径：只下发「开没开 + 字数上下限」，词表绝不下发（否则等于把规避手册给出去）。
+      // 前台据此在回复框内提示字数要求并本地校验，避免「写了半天发不出去还不知道为什么」。
+      loadSensitive(cache, db),
     ]);
     const visible = forumListAccessFilter(forumlist, viewer.gid, grouplist);
     /**
@@ -214,7 +218,12 @@ export function bootstrapRoutes(): Hono<ReadEnv> {
       // mailOn 现算后覆盖：setting 本身是缓存对象，不得就地改写（L0/L1 共享）
       data: {
         version: '0.1.0',
-        setting: publicSetting(setting, mailOn),
+        setting: {
+          ...publicSetting(setting, mailOn),
+          contentGate: sensitive.on === 1 ? 1 : 0,
+          contentMin: sensitive.minChars,
+          contentMax: sensitive.maxChars,
+        },
         forumlist: nodes,
         grouplist: groups,
         me,
