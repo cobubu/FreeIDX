@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { avatarUrl } from '../lib/api';
 import { GroupId } from '@freeidx/shared';
 import { Icon } from './icons';
@@ -35,11 +36,18 @@ export function Avatar(props: {
   const boxSize = dim ?? LEVEL[size];
   const box = { width: boxSize, height: boxSize, fontSize: `calc(${boxSize} * .45)` };
   const url = avatarUrl(uid, avatar);
+  /* 头像文件缺失时的降级：DB 里 avatar 时间戳 > 0 但 R2 对象不在（换过桶/清理过 avatar/ 前缀），
+     avatarUrl 只会返回一个 404 直链，前台就是满屏破图。加载失败即回落到预设头像，
+     与「avatar=0 走预设」同一口径，用户看到的是正常头像而不是碎图图标。 */
+  const preset = `/avatars/${uid % PRESET_COUNT}.png`;
+  const [broken, setBroken] = useState(false);
+  useEffect(() => setBroken(false), [url]);
   /* 列表页一屏可有数十个头像：统一 lazy + async 解码，避免首屏下方头像与主内容抢带宽
      （视口内的 lazy 图片浏览器仍会立即加载，顶部栏头像不受影响）；宽高已由 style 给定，无布局抖动 */
   const img = (
     <img
-      src={url || `/avatars/${uid % PRESET_COUNT}.png`}
+      src={broken || !url ? preset : url}
+      onError={() => setBroken(true)}
       alt={username}
       loading="lazy"
       decoding="async"

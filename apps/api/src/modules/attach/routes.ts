@@ -489,7 +489,14 @@ async function filesProxy(c: Ctx): Promise<Response> {
     return c.text('Not Found', 404, { 'content-type': 'text/plain; charset=utf-8' });
   }
   const obj = await filesBucket(c.env).get(rel);
-  if (!obj || obj.body == null) return c.text('Not Found', 404, { 'content-type': 'text/plain; charset=utf-8' });
+  if (!obj || obj.body == null) {
+    /* 头像对象缺失（bbs_user.avatar 时间戳 > 0 但 R2 里没有对应文件，换桶/清理 avatar/ 前缀后常见）：
+       直链本身是公开可猜的，落到 404 就是全站破图。按 uid 302 到内置预设头像，
+       与「avatar=0」同一降级口径；附件/版块图标不做这个兜底（缺失应当暴露）。 */
+    const av = /^avatar\/\d{3}\/(\d+)\.png$/.exec(rel);
+    if (av) return c.redirect(`/avatars/${Number(av[1]) % 57}.png`, 302);
+    return c.text('Not Found', 404, { 'content-type': 'text/plain; charset=utf-8' });
+  }
   const ct = obj.httpMetadata?.contentType ?? mimeFor(fileExt(rel));
   // 头像长缓存；其余二进制短缓存（同名不可变由 R2 key 随机段保证；
   // forum/ 图标 key 固定会被覆盖重传，immutable 仅对带 ?v= 版本号的 icon_url 安全，直链统一按日失效）

@@ -143,6 +143,9 @@ export function assertNotBanned(author: AuthorRow, t: ApiT): void {
   }
 }
 
+/** 预设头像张数（apps/web/public/avatars/0.png … 56.png） */
+const AVATAR_PRESET_COUNT = 57;
+
 /* -------------------------------- 内部工具 -------------------------------- */
 
 /** 引用块：正文原文 → 去标签转义截 100 → 带头像/用户名链接的 blockquote */
@@ -152,9 +155,8 @@ export function assertNotBanned(author: AuthorRow, t: ApiT): void {
  * 只给 class 的话 <img> 会按上传头像原图尺寸（240px）渲染，引用块里顶出一大块空白（2027-01 线上实例）。
  * 属性是「样式没加载到」时的兜底，最终尺寸仍由 globals.css 的 blockquote img 规则统一。
  */
-function postQuoteHtml(uid: number, username: string, avatar: number, brief: string): string {
+function postQuoteHtml(uid: number, username: string, avatarSrc: string, brief: string): string {
   const userHref = `/user/${uid}`;
-  const avatarSrc = avatar > 0 ? `/files/avatar/${String(uid).padStart(9, '0').slice(0, 3)}/${uid}.png?v=${avatar}` : '';
   return (
     '<blockquote class="blockquote">' +
     `<a href="${userHref}" class="text-small text-muted user">` +
@@ -643,10 +645,21 @@ export async function createReplyCore(
       quoteUid = Number(q.uid);
       quoteMessage = redactPaidBlocks(String(q.message));
       const qu = await deps.db
-        .prepare<{ username: string; avatar: number }>('SELECT username,avatar FROM bbs_user WHERE uid = ?')
+        .prepare<{ username: string; avatar: number; avatar_auto: string }>(
+          'SELECT username,avatar,avatar_auto FROM bbs_user WHERE uid = ?',
+        )
         .bind(Number(q.uid))
-        .first<{ username: string; avatar: number }>();
-      quoteHtml = postQuoteHtml(Number(q.uid), String(qu?.username ?? ''), Number(qu?.avatar ?? 0), postBrief(String(q.message)));
+        .first<{ username: string; avatar: number; avatar_auto: string }>();
+      /* 头像地址：上传头像走 R2；未上传（avatar=0）必须落到预设图，
+         留空串会让引用块里出现一个破图（<img src="">），线上表现为「引用里没有头像」 */
+      const qUid = Number(q.uid);
+      const qAvatar = Number(qu?.avatar ?? 0);
+      const qAuto = String(qu?.avatar_auto ?? '').trim();
+      const avatarSrc =
+        qAvatar > 0
+          ? `/files/avatar/${String(qUid).padStart(9, '0').slice(0, 3)}/${qUid}.png?v=${qAvatar}`
+          : qAuto || `/avatars/${qUid % AVATAR_PRESET_COUNT}.png`;
+      quoteHtml = postQuoteHtml(qUid, String(qu?.username ?? ''), avatarSrc, postBrief(String(q.message)));
     }
   }
 
