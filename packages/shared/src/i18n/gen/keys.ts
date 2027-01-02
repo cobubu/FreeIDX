@@ -692,6 +692,8 @@ export type FrontKey =
   | 'reply_gold_gain'
   | 'reply_gold_label'
   | 'reply_label'
+  | 'reply_pending_badge'
+  | 'reply_pending_tip'
   | 'reply_too_long'
   | 'reply_too_short'
   | 'reset_email_sent'

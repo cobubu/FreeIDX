@@ -440,7 +440,8 @@ export function Composer(props: ComposerProps) {
       setError(t('please_input_message'));
       return;
     }
-    const len = text.replace(/\s+/g, '').length;
+    /* 码点计数（emoji 算 1 字），与后端 visibleLen 同口径 */
+    const len = [...text.replace(/\s+/g, '')].length;
     if (charMin > 0 && len < charMin) {
       setError(t('reply_too_short', { n: charMin }));
       return;

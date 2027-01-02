@@ -786,7 +786,9 @@
     "reply_char_max": "最多 {n} 字",
     "reply_too_short": "內容太短：至少 {n} 字（空格不計）",
     "reply_too_long": "內容太長：最多 {n} 字",
-    "content_gate_hint": "含違禁詞會被拒絕，請修改後再發"
+    "content_gate_hint": "含違禁詞會被拒絕，請修改後再發",
+    "reply_pending_tip": "回覆已提交，通過審核後自動展示",
+    "reply_pending_badge": "待審核"
   },
   "admin": {
     "site_text_i18n_title": "{field}多語言",

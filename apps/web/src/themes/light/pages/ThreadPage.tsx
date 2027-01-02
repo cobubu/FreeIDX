@@ -238,7 +238,7 @@ export function ThreadPage() {
   const charMin = gateOn ? Number(siteCfg?.contentMin ?? 0) : 0;
   const charMax = gateOn ? Number(siteCfg?.contentMax ?? 0) : 0;
   /* 与后端 visibleLen 同口径：去掉空白后的码点数 */
-  const quickLen = quick.replace(/\s+/g, '').length;
+  const quickLen = [...quick.replace(/\s+/g, '')].length;
   const quickTooShort = charMin > 0 && quickLen > 0 && quickLen < charMin;
   const quickTooLong = charMax > 0 && quickLen > charMax;
   /* 快捷回复的表情面板开关 + 输入框引用（要在光标处插入，不能只会追加到末尾） */
@@ -749,11 +749,18 @@ export function ThreadPage() {
 
   /* 回帖金币到账轻提示：gain 由后端按实际发放结果生成，3 秒自动消失 */
   const [replyGain, setReplyGain] = useState('');
+  /* 待审回帖提示：回帖进了审核队列时楼层不会立刻出现在列表里，不明说就会被当成「没发出去」 */
+  const [replyTip, setReplyTip] = useState('');
   useEffect(() => {
     if (!replyGain) return;
     const timer = setTimeout(() => setReplyGain(''), 3000);
     return () => clearTimeout(timer);
   }, [replyGain]);
+  useEffect(() => {
+    if (!replyTip) return;
+    const timer = setTimeout(() => setReplyTip(''), 6000);
+    return () => clearTimeout(timer);
+  }, [replyTip]);
 
   const reply = useMutation({
     mutationFn: (vars: ComposerSubmit & { quotepid: number }) =>
@@ -804,7 +811,12 @@ export function ThreadPage() {
       setQuoted(null);
       // 回复奖励实际到账才提示（后端已判首次回复防重）
       if (data.gain) setReplyGain(data.gain);
-      if (!light.threadReplyReload) setJumpPid(data.pid);
+      /* 待审回帖：楼层未过审时列表里没有它，滚过去也找不到目标，先明确告知已收下 */
+      if (data.pending) {
+        setReplyTip(t('reply_pending_tip'));
+      } else if (!light.threadReplyReload) {
+        setJumpPid(data.pid);
+      }
       // thread_reply_reload：整页刷新替代增量失效（失败回滚仍走 onError）
       if (light.threadReplyReload) window.location.reload();
     },
@@ -942,7 +954,8 @@ export function ThreadPage() {
       setQuickErr(t('please_input_message'));
       return;
     }
-    const len = text.replace(/\s+/g, '').length;
+    /* 码点计数：emoji 算 1 个字，与后端 visibleLen 同口径，避免前端显示够、后端判不够 */
+    const len = [...text.replace(/\s+/g, '')].length;
     if (charMin > 0 && len < charMin) {
       setQuickErr(t('reply_too_short', { n: charMin }));
       return;
@@ -1185,6 +1198,14 @@ const QUICK_EMOJIS = [
           <div className="flex items-center gap-2 rounded-[8px] border border-zh-line bg-card px-4 py-2.5 text-sm text-foreground shadow-[0_8px_24px_rgba(0,0,0,0.12)]">
             <Pill jb="jb-gold">{t('credits_gold')}</Pill>
             <span className="font-medium">{replyGain}</span>
+          </div>
+        </div>
+      )}
+      {replyTip && (
+        <div className="fixed top-4 left-1/2 z-[1080] -translate-x-1/2" role="status" aria-live="polite">
+          <div className="flex items-center gap-2 rounded-[8px] border border-zh-line bg-card px-4 py-2.5 text-sm text-foreground shadow-[0_8px_24px_rgba(0,0,0,0.12)]">
+            <Pill jb="jb-blue">{t('reply_pending_badge')}</Pill>
+            <span className="font-medium">{replyTip}</span>
           </div>
         </div>
       )}

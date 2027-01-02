@@ -201,6 +201,8 @@ interface PostMutationResult {
   tid: number;
   /** 本次回帖实际到账的收益后缀（如「金币+5」，后端按是否首次回复/实际发放生成）；空串=无奖励 */
   gain?: string;
+  /** 回帖进审核队列（版块开了回帖审核）：1=待审，前端要明说，否则用户以为没发出去 */
+  pending?: number;
 }
 interface AvatarResult {
   url: string;
