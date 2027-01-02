@@ -107,14 +107,12 @@ describe('scanSensitive', () => {
 });
 
 describe('assertContent', () => {
-  it('正文命中即抛 VALIDATION_ERROR，并带出命中词', async () => {
-    await expect(assertContent(depsOf(cfg()), 2, t, '', '来玩赌博')).rejects.toThrowError(/write\.sensitiveBlocked:赌博/);
+  it('正文命中即抛 VALIDATION_ERROR，且不回显命中词（防逐字试探词表）', async () => {
+    await expect(assertContent(depsOf(cfg()), 2, t, '', '来玩赌博')).rejects.toThrowError(/write\.sensitiveBlocked$/);
   });
 
   it('标题命中同样拒绝', async () => {
-    await expect(assertContent(depsOf(cfg()), 2, t, '代开发票', '正常正文')).rejects.toThrowError(
-      /write\.sensitiveBlocked:代开发票/,
-    );
+    await expect(assertContent(depsOf(cfg()), 2, t, '代开发票', '正常正文')).rejects.toThrowError(/write\.sensitiveBlocked$/);
   });
 
   it('字数上下限：低于下限、超过上限都拒', async () => {

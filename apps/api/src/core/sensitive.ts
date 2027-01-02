@@ -258,5 +258,6 @@ export async function assertContent(
   }
   // 标题同样过词表：拦得住正文却放过标题，等于把词挪到标题继续发
   const hit = scanSensitive(cfg, message) ?? scanSensitive(cfg, subject);
-  if (hit) throw new AppError(Code.VALIDATION_ERROR, t('write.sensitiveBlocked', { w: hit }));
+  // 命中词不随错误回显：逐字试错就能反推词表。scanSensitive 仍返回词，仅供后台「检测」展示
+  if (hit) throw new AppError(Code.VALIDATION_ERROR, t('write.sensitiveBlocked'));
 }

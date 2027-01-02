@@ -241,6 +241,10 @@ export function ThreadPage() {
   const quickLen = [...quick.replace(/\s+/g, '')].length;
   const quickTooShort = charMin > 0 && quickLen > 0 && quickLen < charMin;
   const quickTooLong = charMax > 0 && quickLen > charMax;
+  /* 回帖冷却：成功后按后台 replyInterval 倒计时（同主题连帖再取较大值），
+     否则连点第二次只会吃一句「操作太快」，用户不知道要等多久 */
+  const replyWait = Math.max(Number(siteCfg?.replyInterval ?? 0) || 0, Number(siteCfg?.replySameInterval ?? 0) || 0);
+  const [cool, setCool] = useState(0);
   /* 快捷回复的表情面板开关 + 输入框引用（要在光标处插入，不能只会追加到末尾） */
   const [emojiOpen, setEmojiOpen] = useState(false);
   const quickTaRef = useRef<HTMLTextAreaElement>(null);
@@ -757,6 +761,11 @@ export function ThreadPage() {
     return () => clearTimeout(timer);
   }, [replyGain]);
   useEffect(() => {
+    if (cool <= 0) return;
+    const timer = setTimeout(() => setCool((n) => (n > 0 ? n - 1 : 0)), 1000);
+    return () => clearTimeout(timer);
+  }, [cool]);
+  useEffect(() => {
     if (!replyTip) return;
     const timer = setTimeout(() => setReplyTip(''), 6000);
     return () => clearTimeout(timer);
@@ -964,6 +973,10 @@ export function ThreadPage() {
       setQuickErr(t('reply_too_long', { n: charMax }));
       return;
     }
+    if (cool > 0) {
+      setQuickErr(t('reply_cooldown', { n: cool }));
+      return;
+    }
     const html = `<p>${text.split(/\n+/).map(esc).join('</p><p>')}</p>`;
     try {
       await reply.mutateAsync({
@@ -975,6 +988,8 @@ export function ThreadPage() {
         quotepid: quoted?.pid ?? 0,
       });
       setQuick('');
+      /* 起冷却：允许连点等于让后台每天都在替用户白跑一次限频判断 */
+      if (replyWait > 0) setCool(replyWait);
     } catch (e) {
       /* 曾经的 finally 里清空 quickErr：错误刚写就抹掉，回帖失败/被闸门拦下时界面毫无反馈 */
       setQuickErr(e instanceof Error ? e.message : t('submit_failed'));
@@ -1892,95 +1907,135 @@ const QUICK_EMOJIS = [
                         </div>
                       ) : (
                         <div className="mt-2">
-                          {/* 快速回复下拉（直出在回复框上方，选中即填入并提交） */}
-                          {quickReplyMsg.data?.enabled && quickReplyMsg.data.options.length > 0 && (
-                            <select
-                              id="quick_reply_message"
-                              aria-label={t('quick_reply_label')}
-                              className="mb-2 h-10 w-full rounded-[4px] border border-[#ced4da] bg-card px-2 text-sm text-foreground outline-none transition-colors focus:border-[#a0cfff] focus:ring-3 focus:ring-[rgba(64,158,255,0.25)]"
-                              value={quickSel}
-                              onChange={(e) => void onQuickReplyPick(Number(e.target.value))}
-                            >
-                              <option value={0}>{quickReplyMsg.data.options[0] || t('quick_reply_label')}</option>
-                              {quickReplyMsg.data.options.slice(1).map((opt, i) => (
-                                <option key={`${i + 1}-${opt}`} value={i + 1}>
-                                  {opt}
-                                </option>
-                              ))}
-                            </select>
-                          )}
-                          {/* 表情：快捷回复是纯文本框，原来连一个表情都插不进去 */}
-                          <div className="mb-1.5 flex items-center gap-1">
-                            <button
-                              type="button"
-                              title={t('emoji_label')}
-                              aria-label={t('emoji_label')}
-                              aria-expanded={emojiOpen}
-                              onClick={() => setEmojiOpen((o) => !o)}
-                              className={cx(
-                                'inline-flex h-7 items-center gap-1 rounded-[4px] px-2 text-xs transition-colors',
-                                emojiOpen ? 'bg-[rgba(64,158,255,0.12)] text-brand' : 'text-zh-grey hover:text-brand',
+                          {/* 输入面板：工具条（表情 / 快捷回复 / 字数）＋ 输入区 ＋ 底栏（口径提示 / 高级回复 / 发送）。
+                              整块 focus-within 高亮，比裸 textarea 更像正经编辑器；字数与冷却都在同一行给完。 */}
+                          <div className="overflow-hidden rounded-[10px] border border-zh-line bg-card transition-[border-color,box-shadow] focus-within:border-brand/50 focus-within:shadow-[0_0_0_3px_rgba(64,158,255,0.10)]">
+                            <div className="flex flex-wrap items-center gap-1.5 border-b border-zh-line/60 bg-lt-aid/60 px-2 py-1.5">
+                              <button
+                                type="button"
+                                title={t('emoji_label')}
+                                aria-label={t('emoji_label')}
+                                aria-expanded={emojiOpen}
+                                onClick={() => setEmojiOpen((o) => !o)}
+                                className={cx(
+                                  'inline-flex h-7 items-center gap-1 rounded-[6px] px-2 text-xs font-medium transition-colors',
+                                  emojiOpen ? 'bg-brand/10 text-brand' : 'text-zh-grey hover:bg-card hover:text-brand',
+                                )}
+                              >
+                                <Icon name="smile" className="size-4" />
+                                {t('emoji_label')}
+                              </button>
+                              {quickReplyMsg.data?.enabled && quickReplyMsg.data.options.length > 0 && (
+                                <>
+                                  <span className="mx-0.5 h-4 w-px bg-zh-line" aria-hidden />
+                                  <select
+                                    id="quick_reply_message"
+                                    aria-label={t('quick_reply_label')}
+                                    className="h-7 max-w-[14rem] flex-1 cursor-pointer truncate rounded-[6px] border border-transparent bg-transparent px-1.5 text-xs text-zh-grey outline-none transition-colors hover:border-zh-line hover:bg-card focus:border-brand/50"
+                                    value={quickSel}
+                                    onChange={(e) => void onQuickReplyPick(Number(e.target.value))}
+                                  >
+                                    <option value={0}>{quickReplyMsg.data.options[0] || t('quick_reply_label')}</option>
+                                    {quickReplyMsg.data.options.slice(1).map((opt, i) => (
+                                      <option key={`${i + 1}-${opt}`} value={i + 1}>
+                                        {opt}
+                                      </option>
+                                    ))}
+                                  </select>
+                                </>
                               )}
-                            >
-                              <Icon name="smile" className="size-4" />
-                              {t('emoji_label')}
-                            </button>
-                          </div>
-                          {emojiOpen && (
-                            <div className="mb-2 grid grid-cols-10 gap-1 rounded-[5px] border border-zh-line bg-lt-aid p-2">
-                              {QUICK_EMOJIS.map((e) => (
+                              {/* 右上角字数药丸：正常灰、接近上限琥珀、越界红 */}
+                              <span
+                                className={cx(
+                                  'ml-auto rounded-[999px] px-2 py-0.5 text-[11px] font-medium tabular-nums transition-colors',
+                                  quickTooShort || quickTooLong
+                                    ? 'bg-destructive/10 text-destructive'
+                                    : charMax > 0 && quickLen >= Math.floor(charMax * 0.8)
+                                      ? 'bg-amber-500/10 text-amber-600'
+                                      : 'bg-card text-lt-grey',
+                                )}
+                              >
+                                {charMax > 0 ? `${quickLen} / ${charMax}` : quickLen}
+                              </span>
+                            </div>
+                            {emojiOpen && (
+                              <div className="grid grid-cols-8 gap-0.5 border-b border-zh-line/60 bg-lt-aid/40 p-2 sm:grid-cols-12">
+                                {QUICK_EMOJIS.map((e) => (
+                                  <button
+                                    key={e}
+                                    type="button"
+                                    aria-label={e}
+                                    className="flex h-8 items-center justify-center rounded-[6px] text-lg leading-none transition-transform hover:-translate-y-px hover:bg-card"
+                                    onClick={() => insertEmoji(e)}
+                                  >
+                                    {e}
+                                  </button>
+                                ))}
+                              </div>
+                            )}
+                            <textarea
+                              ref={quickTaRef}
+                              id="quick_reply_text"
+                              className="min-h-[5.5rem] w-full resize-none border-0 bg-transparent px-3 py-2.5 text-sm leading-6 text-foreground outline-none placeholder:text-zh-grey"
+                              placeholder={t('join_reply_placeholder')}
+                              value={quick}
+                              onChange={(e) => setQuick(e.target.value)}
+                              onKeyDown={(e) => {
+                                /* Ctrl/⌘ + Enter 直接发：写好一段话还要挪去点按钮，多一道无意义的动作 */
+                                if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+                                  e.preventDefault();
+                                  void submitQuick();
+                                }
+                              }}
+                            />
+                            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-zh-line/60 px-2.5 py-2">
+                              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] leading-4">
+                                {(charMin > 0 || charMax > 0) && (
+                                  <span className={cx(quickTooShort || quickTooLong ? 'font-medium text-destructive' : 'text-zh-grey')}>
+                                    {charMin > 0 && charMax > 0
+                                      ? t('reply_char_range', { min: charMin, max: charMax })
+                                      : charMin > 0
+                                        ? t('reply_char_min', { n: charMin })
+                                        : t('reply_char_max', { n: charMax })}
+                                  </span>
+                                )}
+                                {gateOn && <span className="text-lt-grey">{t('content_gate_hint')}</span>}
+                                <span className="hidden text-lt-grey sm:inline">{t('reply_shortcut_hint')}</span>
+                              </div>
+                              <div className="flex items-center gap-1.5">
                                 <button
-                                  key={e}
                                   type="button"
-                                  aria-label={e}
-                                  className="flex h-7 items-center justify-center rounded-[4px] text-lg leading-none transition-colors hover:bg-card"
-                                  onClick={() => insertEmoji(e)}
+                                  className="inline-flex h-[34px] items-center gap-1 rounded-[7px] px-2.5 text-xs text-zh-grey transition-colors hover:bg-lt-aid hover:text-brand"
+                                  onClick={() => setAdvanced(true)}
                                 >
-                                  {e}
+                                  <Icon name="forward" className="size-3.5" /> {t('advanced_reply')}
                                 </button>
-                              ))}
+                                <button
+                                  type="button"
+                                  disabled={reply.isPending || cool > 0}
+                                  onClick={() => void submitQuick()}
+                                  title={cool > 0 ? t('reply_cooldown', { n: cool }) : undefined}
+                                  className="inline-flex h-[34px] select-none items-center justify-center gap-1.5 whitespace-nowrap rounded-[7px] bg-brand px-4 text-sm font-medium text-white shadow-[0_2px_6px_rgba(64,158,255,0.28)] transition-all hover:bg-brand-hover hover:shadow-[0_4px_12px_rgba(64,158,255,0.34)] active:translate-y-px disabled:pointer-events-none disabled:opacity-55 disabled:shadow-none"
+                                >
+                                  {reply.isPending && <Icon name="refresh" className="size-3.5 animate-spin" />}
+                                  {reply.isPending
+                                    ? t('submitting')
+                                    : cool > 0
+                                      ? t('reply_cooldown', { n: cool })
+                                      : t('reply_btn')}
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+                          {quickErr && (
+                            <div
+                              role="alert"
+                              className="mt-1.5 flex items-start gap-1.5 rounded-[7px] border border-destructive/25 bg-destructive/10 px-2.5 py-2 text-xs leading-5 text-destructive"
+                            >
+                              <Icon name="warning_circle" className="mt-0.5 size-3.5 shrink-0" />
+                              <span>{quickErr}</span>
                             </div>
                           )}
-                          {/* 快捷回复输入（min-h 5rem 圆角 4px，聚焦蓝环） */}
-                          <textarea
-                            ref={quickTaRef}
-                            id="quick_reply_text"
-                            className="min-h-[5rem] w-full resize-none rounded-[4px] border border-[#ced4da] bg-card px-3 py-2 text-sm leading-6 text-foreground outline-none transition-[border-color,box-shadow] placeholder:text-zh-grey focus:border-[#a0cfff] focus:ring-3 focus:ring-[rgba(64,158,255,0.25)]"
-                            placeholder={t('join_reply_placeholder')}
-                            value={quick}
-                            onChange={(e) => setQuick(e.target.value)}
-                          />
-                          {/* 字数提示：实时计数 + 后台设定的上下限 + 违禁词告知 */}
-                          <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
-                            <span className={cx(quickTooShort || quickTooLong ? 'font-medium text-destructive' : 'text-lt-grey')}>
-                              {t('reply_char_count', { n: quickLen })}
-                            </span>
-                            {charMin > 0 && charMax > 0 && (
-                              <span className="text-lt-grey">{t('reply_char_range', { min: charMin, max: charMax })}</span>
-                            )}
-                            {charMin > 0 && charMax <= 0 && (
-                              <span className="text-lt-grey">{t('reply_char_min', { n: charMin })}</span>
-                            )}
-                            {charMax > 0 && charMin <= 0 && (
-                              <span className="text-lt-grey">{t('reply_char_max', { n: charMax })}</span>
-                            )}
-                            {gateOn && <span className="text-zh-grey">{t('content_gate_hint')}</span>}
-                          </div>
-                          {quickErr && <p className="mt-1 text-xs text-destructive">{quickErr}</p>}
-                          <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
-                            <button
-                              type="button"
-                              disabled={reply.isPending}
-                              onClick={() => void submitQuick()}
-                              className="inline-flex h-[38px] select-none items-center justify-center gap-1.5 whitespace-nowrap rounded-[6px] bg-brand px-5 text-sm font-medium text-white transition-colors hover:bg-brand-hover disabled:pointer-events-none disabled:opacity-50"
-                            >
-                              {reply.isPending && <Icon name="refresh" className="size-3.5 animate-spin" />}
-                              {reply.isPending ? t('submitting') : t('reply_btn')}
-                            </button>
-                            <button className="text-sm text-lt-grey transition-colors hover:text-brand" onClick={() => setAdvanced(true)}>
-                              <Icon name="forward" className="mr-0.5 inline size-3.5" /> {t('advanced_reply')}
-                            </button>
-                          </div>
                         </div>
                       )}
                     </div>

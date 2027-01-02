@@ -16,6 +16,7 @@ import { apiErrorMessage } from '../lib/errors';
 import { fileToWebpThumb, fileToWebpUpload } from '../lib/image';
 import { useT } from '../lib/i18n';
 import { useAuth } from '../store/auth';
+import { Icon } from './icons';
 import { VideoEmbed } from './VideoEmbed';
 import { Button } from './ui';
 
@@ -686,8 +687,17 @@ export function Composer(props: ComposerProps) {
           ))}
         </div>
       )}
-      {error && <p className="px-3 pb-2 text-xs text-destructive">{error}</p>}
-      {gateOn && (charMin > 0 || charMax > 0) && (
+      {error && (
+        <div
+          role="alert"
+          className="mx-3 mb-2 flex items-start gap-1.5 rounded-[7px] border border-destructive/25 bg-destructive/10 px-2.5 py-2 text-xs leading-5 text-destructive"
+        >
+          <Icon name="warning_circle" className="mt-0.5 size-3.5 shrink-0" />
+          <span>{error}</span>
+        </div>
+      )}
+      {/* 隐藏提交栏（发帖页）时口径提示单独成行；否则并入底栏左侧，和发送按钮同一行 */}
+      {hideSubmitBar && gateOn && (charMin > 0 || charMax > 0) && (
         <p className="flex flex-wrap items-center gap-x-2 gap-y-1 px-3 pb-1 text-xs text-lt-grey">
           {charMin > 0 && charMax > 0 && <span>{t('reply_char_range', { min: charMin, max: charMax })}</span>}
           {charMin > 0 && charMax <= 0 && <span>{t('reply_char_min', { n: charMin })}</span>}
@@ -696,21 +706,30 @@ export function Composer(props: ComposerProps) {
         </p>
       )}
       {!hideSubmitBar && onSubmit && (
-        <div className="flex items-center gap-2 border-t border-border px-3 py-2">
-          <Button
-            type="button"
-            loading={busy}
-            loadingText={t('submitting_dots')}
-            disabled={busy || uploading || !editor}
-            onClick={() => void submit()}
-          >
-            {submitLabel}
-          </Button>
-          {onCancel && (
-            <Button type="button" variant="outline" onClick={onCancel}>
-              {t('cancel_label')}
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border bg-card px-3 py-2">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] leading-4 text-lt-grey">
+            {gateOn && charMin > 0 && charMax > 0 && <span>{t('reply_char_range', { min: charMin, max: charMax })}</span>}
+            {gateOn && charMin > 0 && charMax <= 0 && <span>{t('reply_char_min', { n: charMin })}</span>}
+            {gateOn && charMax > 0 && charMin <= 0 && <span>{t('reply_char_max', { n: charMax })}</span>}
+            {gateOn && <span>{t('content_gate_hint')}</span>}
+            <span className="hidden sm:inline">{t('reply_shortcut_hint')}</span>
+          </div>
+          <div className="flex items-center gap-2">
+            {onCancel && (
+              <Button type="button" variant="outline" onClick={onCancel}>
+                {t('cancel_label')}
+              </Button>
+            )}
+            <Button
+              type="button"
+              loading={busy}
+              loadingText={t('submitting_dots')}
+              disabled={busy || uploading || !editor}
+              onClick={() => void submit()}
+            >
+              {submitLabel}
             </Button>
-          )}
+          </div>
         </div>
       )}
     </div>

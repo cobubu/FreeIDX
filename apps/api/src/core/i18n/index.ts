@@ -173,7 +173,8 @@ export const API_MESSAGES: Record<string, MsgDict> = {
   /* 违禁词与字数闸门（core/sensitive.ts）：命中即拒，文案直接告诉用户改哪里 */
   'write.contentTooShort': M('正文太短：至少 {n} 字', '正文太短：至少 {n} 字'),
   'write.contentTooLongLimit': M('正文超出长度上限：最多 {n} 字', '正文超出長度上限：最多 {n} 字'),
-  'write.sensitiveBlocked': M('内容包含违禁词「{w}」，请修改后再发布', '內容包含違禁詞「{w}」，請修改後再發布'),
+  /* 刻意不回显命中的具体词：把词回给用户等于给出词表做逐次试探，只说「哪一段不合适」 */
+  'write.sensitiveBlocked': M('内容包含违禁词或不能发布的文字组合，请修改后再发布', '內容含違禁詞或不可發布的文字組合，請修改後再發布'),
   'write.doctypeUnsupported': M('不支持的文档类型', '不支援的文件類型'),
   'write.postCreateFailed': M('创建帖子失败', '建立帖子失敗'),
   'write.threadCreateFailed': M('创建主题失败', '建立主題失敗'),
