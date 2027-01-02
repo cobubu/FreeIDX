@@ -15,9 +15,9 @@ import type { ComposerChange } from './Composer';
 import { LazyComposer } from './ComposerAsync';
 import { PostBody } from './PostBody';
 
-/** 楼层操作图标（右侧灰图标，hover 变蓝） */
+/** 楼层操作图标（右侧灰图标，hover 变蓝并带底色；尺寸放到 32px 才够点） */
 const action =
-  'inline-flex size-7 items-center justify-center text-zh-grey transition-colors hover:text-brand disabled:opacity-50';
+  'inline-flex size-8 items-center justify-center rounded-[6px] text-zh-grey transition-colors hover:bg-lt-aid hover:text-brand disabled:opacity-50';
 
 /**
  * 楼层行：左头像列 + 正文列（头部小字：用户名粗体/日期/N楼 |
@@ -117,7 +117,7 @@ export function PostCard(props: {
       )}
       {props.onLike && (
         <button
-          className="inline-flex h-7 items-center gap-0.5 px-1 text-zh-grey transition-colors hover:text-brand disabled:opacity-50"
+          className="inline-flex h-8 items-center gap-1 rounded-[6px] px-1.5 text-zh-grey transition-colors hover:bg-lt-aid hover:text-brand disabled:opacity-50"
           style={p.liked ? { color: 'var(--primary)' } : undefined}
           title={p.liked ? t('unlike') : t('like')}
           disabled={props.likeBusy}
@@ -164,11 +164,11 @@ export function PostCard(props: {
   return (
     <li
       id={`pid-${p.pid}`}
-      className={`flex scroll-mt-20 items-start gap-2.5 border-b border-zh-line px-5 py-[0.7rem] last:border-b-0 sm:scroll-mt-24 ${
+      className={`group flex scroll-mt-20 items-start gap-2.5 border-b border-zh-line/70 px-3 py-3.5 transition-colors last:border-b-0 hover:bg-lt-aid/40 sm:scroll-mt-24 sm:gap-3 sm:px-5 sm:py-4 ${
         bounty?.isAccepted ? 'bg-amber-50/80 ring-1 ring-inset ring-amber-300' : ''
       } ${isVipGroup(p.gid) ? 'vip-post-strip' : ''}`}
     >
-      <div className="w-10 shrink-0 text-center">
+      <div className="w-9 shrink-0 pt-0.5 text-center sm:w-10">
         <Link to={`/user/${p.uid}`} aria-label={p.username} className="inline-block">
           {/* 加V认证徽章（头像右下角 V 标，title=头衔） */}
           <span className="relative inline-block">
@@ -178,15 +178,18 @@ export function PostCard(props: {
         </Link>
       </div>
       <div className="min-w-0 flex-1">
-        <div className="flex items-start justify-between gap-3 text-xs text-lt-grey">
-          <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5">
-            <Link className="text-sm font-bold text-lt-grey transition-colors hover:text-brand" to={`/user/${p.uid}`}>
+        <div className="flex items-start justify-between gap-2">
+          <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1">
+            <Link className="text-sm font-semibold text-ink transition-colors hover:text-brand" to={`/user/${p.uid}`}>
               <span className={vipNameClass(p.gid)} title={isVipGroup(p.gid) ? t('vip_tag') : undefined}>{p.username}</span>
             </Link>
+            {p.isfirst > 0 && (
+              <span className="rounded-[4px] bg-brand/10 px-1.5 py-px text-[11px] font-medium leading-4 text-brand">
+                {t('landlord_label')}
+              </span>
+            )}
             <GroupTag gid={p.gid} />
             <UserBadge badge={p.badge} size="xs" />
-            {!light.postShowTime && <span className="text-lt-grey">{fmtDate(p.createDate)}</span>}
-            {p.userip !== undefined && <span title={t('ip_visible_tip')}>IP {fmtIp(p.userip)}</span>}
             {/* 楼层号（.floor-parent.badge.badge-secondary：#909399 底白字胶囊；热门回复卡 floor=0 不显示） */}
             {/* 楼层号同时是该楼直链：右键「复制链接地址」就能把 /thread/xx#pid-152 发给别人，
                 点了自身也有 hash → URL 里留下可分享的楼层地址 */}
@@ -194,7 +197,7 @@ export function PostCard(props: {
               <a
                 href={`#pid-${p.pid}`}
                 title={t('copy_floor_link')}
-                className="rounded-[3px] bg-[#909399] px-1.5 py-0.5 text-[12px] leading-none text-white tabular-nums transition-colors hover:bg-brand"
+                className="rounded-[4px] bg-lt-aid px-1.5 py-0.5 text-[11px] leading-4 text-zh-grey tabular-nums transition-colors hover:bg-brand hover:text-white"
               >
                 {props.floor}
                 {t('floor')}
@@ -206,10 +209,22 @@ export function PostCard(props: {
               </span>
             )}
           </div>
-          {light.postFuncPosition === 0 && <div className="flex shrink-0 items-center gap-0.5">{actions}</div>}
+          {light.postFuncPosition === 0 && (
+            <div className="flex shrink-0 items-center gap-0.5 opacity-100 transition-opacity sm:opacity-45 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100">
+              {actions}
+            </div>
+          )}
         </div>
-        {/* 发帖时间独立成行（post_show_time） */}
-        {light.postShowTime && <div className="mt-0.5 text-xs text-lt-grey">{fmtDate(p.createDate)}</div>}
+        {/* 元信息行：时间 / IP（post_show_time=1 时时间挪到下面独立行，与原口径一致） */}
+        <div className="mt-1 flex flex-wrap items-center gap-x-2 text-[11.5px] leading-4 text-lt-grey">
+          {!light.postShowTime && <span className="tabular-nums">{fmtDate(p.createDate)}</span>}
+          {p.userip !== undefined && (
+            <span className="tabular-nums" title={t('ip_visible_tip')}>
+              IP {fmtIp(p.userip)}
+            </span>
+          )}
+        </div>
+        {light.postShowTime && <div className="mt-1 text-[11.5px] leading-4 text-lt-grey tabular-nums">{fmtDate(p.createDate)}</div>}
 
         {/* 回帖审核提示（alert-secondary 二态 + 现场审核按钮） */}
         {p.ok !== 1 && (
@@ -251,12 +266,8 @@ export function PostCard(props: {
           </div>
         )}
 
-        {p.quoted && (
-          /* 引用块（#dfecfe 底 + 左 5px #0084ff） */
-          <blockquote className="my-2 border-l-[5px] border-brand bg-zh-quote p-3 text-xs leading-5 text-ink-soft">
-            {t('reply')} <span className="font-medium">#{p.quoted.pid}</span> {p.quoted.username}：{p.quoted.messageSnippet}
-          </blockquote>
-        )}
+        {/* 引用块只渲染一份：服务端写回帖时已把引用前缀写进 message_fmt（带头像/作者名，旧帖同款），
+            这里再按 p.quoted 渲染一遍，同一段话会出现两条引用（2027-01 线上实例）。 */}
 
         {editing ? (
           <div className="mt-2">
@@ -273,7 +284,7 @@ export function PostCard(props: {
           </div>
         ) : (
           <PostBody
-            className="post-body mt-1 break-words text-sm leading-[1.7]"
+            className="post-body mt-1.5 break-words text-[14px] leading-[1.75] text-ink"
             html={renderHideHtml(p.messageFmt, {
               visible: hiddenVisible,
               title: t('hide_locked_title'),
@@ -301,7 +312,7 @@ export function PostCard(props: {
           )
         ) : null}
         {/* 楼层操作区（post_func_position=1：正文/附件块之后右对齐） */}
-        {light.postFuncPosition === 1 && <div className="mt-1.5 flex justify-end">{actions}</div>}
+        {light.postFuncPosition === 1 && <div className="mt-2 flex justify-end border-t border-zh-line/60 pt-1.5">{actions}</div>}
         {/* 楼层页脚信息（thread_footer_info，仅楼主楼层；whitespace-pre-line 保留换行） */}
         {p.isfirst > 0 && light.threadFooterInfo && light.threadFooterInfoContent && (
           <div className="mt-3 whitespace-pre-line rounded-[4px] border border-zh-line bg-zh-notice px-3 py-2 text-xs leading-5 text-zh-notice-ink">

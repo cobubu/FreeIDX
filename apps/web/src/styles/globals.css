@@ -617,12 +617,17 @@
   transition: color 0.2s ease;
 }
 
-/* 正文渲染（前台）：引用块 #ECF5FF + 左 5px #409EFF；标题彩色左边线；链接 #409EFF */
+/* 正文渲染（前台）：引用块做成「引用卡」——浅底 + 3px 品牌竖线 + 8px 圆角，
+   段落与正文拉开层次（原来 5px 满色粗边 + 正文同色同字号，一楼里两条粗蓝线很吵）。 */
 .theme-zh .post-body blockquote {
+  margin: 0.5rem 0 0.75rem;
   background: var(--color-zh-quote);
-  border-left: 5px solid var(--color-brand);
-  padding: 0.5rem 0.75rem;
-  color: hsl(var(--foreground));
+  border-left: 3px solid color-mix(in srgb, var(--color-brand) 55%, transparent);
+  border-radius: 8px;
+  padding: 0.55rem 0.8rem;
+  color: var(--color-ink-soft);
+  font-size: 0.8125rem;
+  line-height: 1.7;
 }
 .theme-zh .post-body h1,
 .theme-zh .post-body h2,
@@ -774,9 +779,13 @@ html {
   padding: 0;
 }
 .post-body blockquote {
+  margin: 0.5rem 0 0.75rem;
   background: var(--color-zh-quote);
-  border-left: 5px solid #0084ff;
-  padding: 0.5rem 0.75rem;
+  border-left: 3px solid color-mix(in srgb, #0084ff 55%, transparent);
+  border-radius: 8px;
+  padding: 0.55rem 0.8rem;
+  font-size: 0.8125rem;
+  line-height: 1.7;
 }
 /* 引用块里的作者头像：服务端输出的是 Discuz 遗留类名 avatar-1（本仓库无此规则），
    只靠 class 时 <img> 按头像原图尺寸渲染 —— 240px 一大块，把引用块撑成「巨大头像 + 一句话」。
@@ -794,8 +803,8 @@ html {
 .post-body blockquote .user {
   display: inline-flex;
   align-items: center;
-  margin-right: 0.25rem;
-  font-weight: 500;
+  margin-right: 0.35rem;
+  font-weight: 600;
   color: var(--color-zh-blue);
 }
 .post-body blockquote .user:hover {
