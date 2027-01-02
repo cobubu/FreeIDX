@@ -34,7 +34,7 @@ import { apiErrorMessage } from '../../../lib/errors';
 import { posInt } from '../../../lib/params';
 import { fileToPngDataUrlResize } from '../../../lib/image';
 import { md5Hex } from '@freeidx/shared';
-import { Avatar } from '../../../components/Avatar';
+import { Avatar, presetAvatarSrc } from '../../../components/Avatar';
 import { Icon } from '../../../components/icons';
 import { DraftsPanel } from '../../../components/DraftsPanel';
 import { FollowUserList } from '../../../components/FollowUserList';
@@ -491,7 +491,12 @@ export function MePage() {
                           className={`block size-12 overflow-hidden rounded-[6px] border-2 bg-muted transition-transform hover:scale-110 disabled:opacity-60 ${selected ? 'border-brand' : 'border-transparent'}`}
                           onClick={() => void onPickPreset(src)}
                         >
-                          <img src={src} alt={selected ? t('current_preset_avatar') : t('preset_avatar_index', { i })} loading="lazy" className="size-full object-cover" />
+                          <img
+                            src={presetAvatarSrc(src)}
+                            alt={selected ? t('current_preset_avatar') : t('preset_avatar_index', { i })}
+                            loading="lazy"
+                            className="size-full object-cover"
+                          />
                         </button>
                       );
                     })}

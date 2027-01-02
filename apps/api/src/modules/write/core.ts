@@ -145,6 +145,8 @@ export function assertNotBanned(author: AuthorRow, t: ApiT): void {
 
 /** 预设头像张数（apps/web/public/avatars/0.png … 56.png） */
 const AVATAR_PRESET_COUNT = 57;
+/** 预设头像集版本（2027-01 整套换成扁平矢量动物）：写进引用的直链要带版本，否则命中旧图缓存 */
+const AVATAR_PRESET_VERSION = 2;
 
 /* -------------------------------- 内部工具 -------------------------------- */
 
@@ -658,7 +660,8 @@ export async function createReplyCore(
       const avatarSrc =
         qAvatar > 0
           ? `/files/avatar/${String(qUid).padStart(9, '0').slice(0, 3)}/${qUid}.png?v=${qAvatar}`
-          : qAuto || `/avatars/${qUid % AVATAR_PRESET_COUNT}.png`;
+          : (qAuto || `/avatars/${qUid % AVATAR_PRESET_COUNT}.png`) +
+            (qAuto.includes('?') ? '' : `?v=${AVATAR_PRESET_VERSION}`);
       quoteHtml = postQuoteHtml(qUid, String(qu?.username ?? ''), avatarSrc, postBrief(String(q.message)));
     }
   }

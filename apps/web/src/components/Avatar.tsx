@@ -13,6 +13,20 @@ const LEVEL: Record<1 | 2 | 3 | 4 | 5, string> = {
   5: '6rem',
 };
 
+/**
+ * 预设头像集版本：整套图换过（2027-01 换成扁平矢量可爱动物）但 URL 形态没变，
+ * 浏览器与边缘缓存会把旧图继续用下去，所以渲染时补一个版本参数；库里的 avatar_auto 仍存纯净路径
+ * （后端白名单只认 `/avatars/N.png`）。
+ */
+const PRESET_VERSION = '2';
+
+/** 预设头像地址补版本参数（自定义上传的 R2 地址不碰） */
+export function presetAvatarSrc(src: string): string {
+  const s = src.trim();
+  if (!s.startsWith('/avatars/')) return s;
+  return s.includes('?') ? s : `${s}?v=${PRESET_VERSION}`;
+}
+
 /** 预设头像张数（后端白名单 /avatars/0..56.png） */
 const PRESET_COUNT = 57;
 
@@ -50,7 +64,7 @@ export function Avatar(props: {
      （视口内的 lazy 图片浏览器仍会立即加载，顶部栏头像不受影响）；宽高已由 style 给定，无布局抖动 */
   const img = (
     <img
-      src={broken || !url ? preset : url}
+      src={broken || !url ? presetAvatarSrc(preset) : url}
       onError={() => setBroken(true)}
       alt={username}
       loading="lazy"
