@@ -243,7 +243,8 @@ export function ThreadPage() {
   const quickTooLong = charMax > 0 && quickLen > charMax;
   /* 回帖冷却：成功后按后台 replyInterval 倒计时（同主题连帖再取较大值），
      否则连点第二次只会吃一句「操作太快」，用户不知道要等多久 */
-  const replyWait = Math.max(Number(siteCfg?.replyInterval ?? 0) || 0, Number(siteCfg?.replySameInterval ?? 0) || 0);
+  const replySameWait = Number(siteCfg?.replySameInterval ?? 0) || 0;
+  const replyWait = Math.max(Number(siteCfg?.replyInterval ?? 0) || 0, replySameWait);
   const [cool, setCool] = useState(0);
   /* 快捷回复的表情面板开关 + 输入框引用（要在光标处插入，不能只会追加到末尾） */
   const [emojiOpen, setEmojiOpen] = useState(false);
@@ -2000,6 +2001,10 @@ const QUICK_EMOJIS = [
                                   </span>
                                 )}
                                 {gateOn && <span className="text-lt-grey">{t('content_gate_hint')}</span>}
+                                {/* 同主题连帖间隔：后台设成 120 秒这类值时，发完第二条才被拒最伤人，先讲在前面 */}
+                                {replySameWait > 0 && (
+                                  <span className="text-lt-grey">{t('reply_interval_hint', { n: replySameWait })}</span>
+                                )}
                                 <span className="hidden text-lt-grey sm:inline">{t('reply_shortcut_hint')}</span>
                               </div>
                               <div className="flex items-center gap-1.5">

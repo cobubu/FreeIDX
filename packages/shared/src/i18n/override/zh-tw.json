@@ -790,7 +790,8 @@
     "reply_pending_tip": "回覆已提交，通過審核後自動展示",
     "reply_pending_badge": "待審核",
     "reply_shortcut_hint": "Ctrl + Enter 快速傳送",
-    "reply_cooldown": "冷卻 {n} 秒"
+    "reply_cooldown": "冷卻 {n} 秒",
+    "reply_interval_hint": "同主題連帖需間隔 {n} 秒"
   },
   "admin": {
     "site_text_i18n_title": "{field}多語言",
