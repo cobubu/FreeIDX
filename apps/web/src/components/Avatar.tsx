@@ -27,9 +27,11 @@ export function Avatar(props: {
   radius?: 'full' | 'lg' | 'soft';
   /** 用户组 gid：仅 VIP（106）加金色渐变描边 + 右上角皇冠角标；缺省/普通组不下发，原样渲染 */
   gid?: number;
+  /** 指定头像地址（通常是 avatar_auto 预设图）：有则优先，用于「用户挑过的预设头像」与楼层显示保持一致 */
+  src?: string;
   className?: string;
 }) {
-  const { uid, avatar, username, size = 3, dim, radius = 'full', gid, className } = props;
+  const { uid, avatar, username, size = 3, dim, radius = 'full', gid, className, src } = props;
   const vip = gid === GroupId.VIP;
   const t = useT();
   const round = radius === 'full' ? 'rounded-full' : radius === 'lg' ? 'rounded-[10px]' : 'rounded-[22%]';
@@ -39,7 +41,9 @@ export function Avatar(props: {
   /* 头像文件缺失时的降级：DB 里 avatar 时间戳 > 0 但 R2 对象不在（换过桶/清理过 avatar/ 前缀），
      avatarUrl 只会返回一个 404 直链，前台就是满屏破图。加载失败即回落到预设头像，
      与「avatar=0 走预设」同一口径，用户看到的是正常头像而不是碎图图标。 */
-  const preset = `/avatars/${uid % PRESET_COUNT}.png`;
+  /* 优先用调用方给的地址（avatar_auto）：没挑过的用户按 uid 取模落到同一张预设图，
+     挑过的用户楼层头像必须是他挑的那张，否则「我在个人中心换过头像，帖子里还是旧的」 */
+  const preset = String(src ?? '').trim() || `/avatars/${uid % PRESET_COUNT}.png`;
   const [broken, setBroken] = useState(false);
   useEffect(() => setBroken(false), [url]);
   /* 列表页一屏可有数十个头像：统一 lazy + async 解码，避免首屏下方头像与主内容抢带宽

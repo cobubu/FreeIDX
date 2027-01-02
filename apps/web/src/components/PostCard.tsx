@@ -172,7 +172,7 @@ export function PostCard(props: {
         <Link to={`/user/${p.uid}`} aria-label={p.username} className="inline-block">
           {/* 加V认证徽章（头像右下角 V 标，title=头衔） */}
           <span className="relative inline-block">
-            <Avatar uid={p.uid} avatar={p.avatar} username={p.username} size={3} gid={p.gid} />
+            <Avatar uid={p.uid} avatar={p.avatar} username={p.username} size={3} gid={p.gid} src={p.avatar_auto} />
             <VBadge v={p.v} size={3} />
           </span>
         </Link>
